@@ -91,7 +91,7 @@ Follow `deep-wiki:wiki-llms-txt`. Every page, the hub, and the landing page exis
 2. The checker's summary line, and any findings left in place with the reason.
 3. Files created, replaced, deleted, and skipped. With a focus: the catalogue pages outside it that are still unwritten, and "landing page not updated" when Step 4 noted it.
 4. The build result, or "build skipped".
-5. Next steps: `npm --prefix wiki run dev` to preview. Say plainly that diagram syntax was not verified, and ask the user to open the preview and look for diagrams that did not render (an empty box where a diagram should be). When `HOST` is `github` and the remote is on github.com, also `/deep-wiki:deploy` to publish to GitHub Pages.
+5. Next steps: `npm --prefix wiki run dev` to preview. Say plainly that diagram syntax was not verified, and ask the user to open the preview and look for diagrams that did not render (an empty box where a diagram should be). When `HOST` is `github` and the remote is on github.com, also `/deep-wiki:deploy` to publish to GitHub Pages. When `wiki/concerns.md` does not exist, mention `/deep-wiki:concerns --write` for a risk and technical-debt report.
 
 ## Arguments
 

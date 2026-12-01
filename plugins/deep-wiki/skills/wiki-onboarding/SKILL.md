@@ -4,7 +4,7 @@ description: Use when the user wants onboarding documentation for a codebase - a
 license: MIT
 metadata:
   author: Microsoft (forked)
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # Wiki Onboarding Guides
@@ -57,12 +57,14 @@ Owners, bus factor, current metric values, SLAs, rate limits, costs, roadmap, an
 
 Progressive: each section builds on the last. Code examples are in the repository's primary language: the one with the most project code when several are mixed. Where a section names the primary framework and the project has none, use the platform it runs on.
 
-**Part I: Foundations** (skip when the repository is Python or JavaScript/TypeScript)
+### Part I: Foundations
+
+Skip this part when the repository is Python or JavaScript/TypeScript.
 
 1. **{Primary language} for Python/JS engineers**: side-by-side syntax tables, async model, collections, types, package management.
 2. **{Primary framework} essentials**: compared with the nearest Python/JS equivalent.
 
-**Part II: This codebase**
+### Part II: This Codebase
 
 3. **What this project does**: two or three sentences.
 4. **Project structure**: annotated directory tree and an architecture `flowchart` **[D]**.
@@ -70,7 +72,7 @@ Progressive: each section builds on the last. Code examples are in the repositor
 6. **Request or run lifecycle**: **[D]** a `sequenceDiagram` tracing one typical path end to end.
 7. **Key patterns**: "to add X, follow this" recipes built from real code.
 
-**Part III: Getting productive**
+### Part III: Getting Productive
 
 8. **Prerequisites and setup**: `Tool | Version | Install command` table, then the steps.
 9. **Your first task**: end-to-end walkthrough of a small change, with **[D]** a `flowchart` of the files it touches in order.
@@ -99,7 +101,7 @@ Dense and opinionated. Explain why each decision was made, not only what exists.
 12. **Performance characteristics**: bottlenecks, limits, hot paths.
 13. **Security model**: authentication, authorization, trust boundaries.
 14. **Testing strategy**: what is tested and what is not.
-15. **Known technical debt**: `Issue | Risk | Affected files | Source`.
+15. **Known technical debt**: `Issue | Risk | Affected files | Source`. When `wiki/concerns.md` exists, keep the five most important rows here and link it for the rest.
 16. **Where to go deep**: reading order of source files and links to wiki pages.
 
 ## Executive Guide
@@ -111,7 +113,7 @@ Strategic and decision-oriented. No code blocks; an option or event name may app
 3. **Architecture at a glance**: **[D]** a `flowchart` of deployment units, data stores, and external integrations.
 4. **Team topology**: `Component | Owner | Criticality | Bus factor`.
 5. **Technology investment thesis**: `Technology | Purpose | Alternatives | Risk`.
-6. **Risk assessment**: `Risk | Likelihood | Impact | Mitigation | Owner`.
+6. **Risk assessment**: `Risk | Likelihood | Impact | Mitigation | Owner`. When `wiki/concerns.md` exists, draw the risks from its Top Risks and link it.
 7. **Cost and scaling model**: how cost grows with use, and the next bottleneck.
 8. **Dependency map**: **[D]** a `flowchart` of critical external dependencies and `Dependency | Type | Risk if unavailable`. With no external dependency, diagram how the internal components depend on each other.
 9. **Key metrics and observability**: `Metric | Current | Target | Source`.

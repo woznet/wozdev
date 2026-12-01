@@ -315,3 +315,9 @@ test('a generated onboarding hub is emptied when its last guide is removed; a ha
   assert.equal(generate(dir).code, 0)
   assert.equal(read(dir, 'onboarding/index.md'), manual)
 })
+
+test('the site nav lists the changelog and the concerns report only when each page exists', () => {
+  const config = fs.readFileSync(path.join(scripts, '..', '.vitepress', 'config.mts'), 'utf8')
+  assert.match(config, /hasPage\('changelog\.md'\) \? \[\{ text: 'Changelog', link: '\/changelog' \}\]/)
+  assert.match(config, /hasPage\('concerns\.md'\) \? \[\{ text: 'Concerns', link: '\/concerns' \}\]/)
+})
