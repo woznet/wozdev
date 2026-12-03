@@ -1,3 +1,6 @@
 #!/usr/bin/env bash
-# Block commits that change a plugin's components without bumping that plugin's version.
-exec bash "$(git rev-parse --show-toplevel)/.github/scripts/check-version-bump.sh" --staged
+# Sort marketplace.json plugin entries, then block commits that change a
+# plugin's components without bumping that plugin's version.
+scripts="$(git rev-parse --show-toplevel)/.github/scripts"
+bash "$scripts/sort-marketplace.sh" --staged || exit 1
+exec bash "$scripts/check-version-bump.sh" --staged
