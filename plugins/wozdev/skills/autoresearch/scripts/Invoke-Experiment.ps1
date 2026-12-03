@@ -89,9 +89,9 @@ function Stop-WithUsageError {
     exit 2
 }
 
-function Get-MetricValue {
+function Get-LastMatch {
     [CmdletBinding()]
-    [OutputType([double])]
+    [OutputType([string])]
     param(
         [Parameter(Mandatory)]
         [AllowEmptyString()]
@@ -111,11 +111,19 @@ function Get-MetricValue {
             }
         }
     }
-    if ($null -eq $LastMatch) {
-        return
-    }
+    $LastMatch
+}
+
+function Get-MetricValue {
+    [CmdletBinding()]
+    [OutputType([double])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$LastMatch
+    )
+
     # A minus is a sign only when no letter, digit, or dot comes before it: "10-20ms" is 20, not -20.
-    $Numbers = [regex]::Matches($LastMatch, '(?:(?<![0-9A-Za-z.])-)?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?')
+    $Numbers = [regex]::Matches($LastMatch,'(?:(?<![0-9A-Za-z.])-)?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?')
     if ($Numbers.Count -eq 0) {
         return
     }
@@ -307,17 +315,24 @@ if ($TimeoutLimit -lt 1 -or $TimeoutLimit -gt 86400) {
     Stop-WithUsageError -Message '-TimeoutSeconds must be between 1 and 86400.'
 }
 
-$LogFullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
-$LogFolder = Split-Path -Path $LogFullPath -Parent
-if ($LogFolder -and -not (Test-Path -LiteralPath $LogFolder -PathType Container)) {
-    $null = New-Item -ItemType Directory -Path $LogFolder -Force
+# A log that cannot be created is a bad argument (exit 2), not a failed run: nothing has run yet.
+try {
+    $LogFullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
+    $LogFolder = Split-Path -Path $LogFullPath -Parent
+    if ($LogFolder -and -not (Test-Path -LiteralPath $LogFolder -PathType Container)) {
+        $null = New-Item -ItemType Directory -Path $LogFolder -Force
+    }
+    Set-Content -LiteralPath $LogFullPath -Value ('# {0} {1}' -f (Get-Date -Format 'o'), $Command) -Encoding UTF8
 }
-Set-Content -LiteralPath $LogFullPath -Value ('# {0} {1}' -f (Get-Date -Format 'o'), $Command) -Encoding UTF8
+catch {
+    Stop-WithUsageError -Message ('cannot write the log {0}: {1}' -f $LogPath, $_.Exception.Message)
+}
 
 # The final statement decides, as with bash -c: success is exit 0, whatever earlier statements returned.
 # A failed final statement exits with a native command's nonzero code when there is one, else 1.
 # Windows PowerShell 5.1 also reports failure when a native command that exited 0 wrote to stderr under
-# 2>&1; that error (NativeCommandError) alone is not a failure.
+# 2>&1; those errors (NativeCommandError for the first line, NativeCommandErrorMessage for the rest)
+# alone are not a failure.
 $Wrapped = @(
     '$ProgressPreference = "SilentlyContinue"'
     '$global:LASTEXITCODE = $null'
@@ -325,7 +340,7 @@ $Wrapped = @(
     $Command
     'if ($?) { exit 0 }'
     'if ($LASTEXITCODE) { exit $LASTEXITCODE }'
-    'if ($Error.Count -gt 0 -and $Error[0].FullyQualifiedErrorId -eq "NativeCommandError") { exit 0 }'
+    'if ($Error.Count -gt 0 -and $Error[0].FullyQualifiedErrorId -in @("NativeCommandError", "NativeCommandErrorMessage")) { exit 0 }'
     'exit 1'
 ) -join [Environment]::NewLine
 $Executable = (Get-Process -Id $PID).Path
@@ -353,11 +368,13 @@ try {
         $Note = ''
         if (-not $Failed -and -not $Guard) {
             # stdout first: the two streams cannot be put back in time order, and a benchmark
-            # prints its result on stdout; stderr is the fallback for tools such as `time`.
-            $Value = Get-MetricValue -Text $Run.StdOut -Regex $MetricRegex
-            if ($null -eq $Value) {
-                $Value = Get-MetricValue -Text $Run.StdErr -Regex $MetricRegex
+            # prints its result on stdout. stderr is the fallback for tools such as `time`, used only
+            # when stdout has no match at all: a match without a usable number is no metric.
+            $LastMatch = Get-LastMatch -Text $Run.StdOut -Regex $MetricRegex
+            if ($null -eq $LastMatch) {
+                $LastMatch = Get-LastMatch -Text $Run.StdErr -Regex $MetricRegex
             }
+            $Value = if ($null -ne $LastMatch) { Get-MetricValue -LastMatch $LastMatch } else { $null }
             if ($null -eq $Value) {
                 $Failed = $true
                 $Note = ' metric=not-found'

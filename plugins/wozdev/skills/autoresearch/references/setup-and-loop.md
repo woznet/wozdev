@@ -7,7 +7,7 @@ Ask one block at a time. Use the host's question tool with choices where the ans
 1. **Goal.** What should improve? Examples: execution time, peak memory, binary or bundle size, build time, benchmark score, test pass count, error rate.
 2. **Metric.** The exact command that produces the number, a pattern that finds it in the output (see the meter rules in `SKILL.md`), and the direction: lower or higher is better. Do not run the command yet: the baseline in Phase 2 runs it once the working tree has been checked, and a pattern that matches nothing stops the run there.
 3. **Minimum gain.** The smallest improvement worth keeping, as an absolute value or a percentage. Default: 1%. The loop uses the larger of this and the measured noise floor.
-4. **Scope.** Paths the loop may edit, and paths it must not. The meter (the metric command, the files it runs or reads, and the guard) is always out of scope; add those paths yourself and show the user.
+4. **Scope.** Paths the loop may edit, and paths it must not. The measurement harness (the metric command, the benchmark and test files, their fixtures and input data, and the guard) is always out of scope; add those paths yourself and show the user. The implementation the harness exercises is the thing to improve, so it belongs in scope even though the benchmark imports or runs it.
 5. **Guard.** An optional pass/fail command that must keep passing, usually the test suite. Recommend one whenever the code has tests.
 6. **Constraints.** Anything else to respect: no new dependencies, public API unchanged, backward compatibility, memory limit, per-run time limit.
 7. **Budget.** A number of experiments (default 20), a wall-clock limit, or both. "Unlimited" still stops on a plateau.

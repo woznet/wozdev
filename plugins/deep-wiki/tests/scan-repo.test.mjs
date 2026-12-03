@@ -463,3 +463,31 @@ test('markers inside Python prefixed strings are not to-do comments', (t) => {
   const dir = folder(t, { 'a.py': "print(f'# TODO: {n} items')\nx = r'// FIXME'\ny = rb'# HACK'\n# XXX: real\nfour's = 1  # TODO: real too\n" })
   assert.deepEqual(scanRepo({ repo: dir }).todos.items.map((i) => `${i.line}:${i.tag}`), ['4:XXX', '5:TODO'])
 })
+
+test('a tracked symlink that resolves outside the repository is never read', (t) => {
+  const outside = folder(t, { '.npmrc': '//registry.npmjs.org/:_authToken=secret-token\n' })
+  const dir = folder(t, { 'src/a.js': 'export {}\n' })
+  try {
+    fs.symlinkSync(path.join(outside, '.npmrc'), path.join(dir, 'package.json'), 'file')
+    git(dir, 'init', '-q')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', 'first')
+  } catch {
+    return t.skip('symlinks or git are not available')
+  }
+  const scan = scanRepo({ repo: dir })
+  assert.ok(!paths(scan.manifests).includes('package.json'))
+  assert.ok(!(formatScan(scan) + JSON.stringify(scan)).includes('secret-token'))
+})
+
+test('to-do markers: multi-line strings are skipped and lines inside block comments count', (t) => {
+  const dir = folder(t, {
+    'a.js': ['const help = `', '// TODO: example text in a template literal', '`', '/*', ' TODO: bare line in a block comment', ' */', 'x() // FIXME: after code'].join('\n'),
+    'b.py': ['DOC = """', '# TODO: inside a docstring', '"""', '# HACK: real comment'].join('\n'),
+    'c.ps1': ['$t = @"', '# TODO: inside a here-string', '"@', '<#', 'TODO: inside a block comment', '#>'].join('\n'),
+    'd.js': ['// see /* not a block comment', '// TODO: still a line comment', 'const s = "/*"', '// XXX: real'].join('\n'),
+  })
+  assert.deepEqual(scanRepo({ repo: dir }).todos.items.map((i) => `${i.path}:${i.line}:${i.tag}`), [
+    'a.js:5:TODO', 'a.js:7:FIXME', 'b.py:4:HACK', 'c.ps1:5:TODO', 'd.js:2:TODO', 'd.js:4:XXX',
+  ])
+})

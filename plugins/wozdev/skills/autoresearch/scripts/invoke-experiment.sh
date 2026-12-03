@@ -99,10 +99,16 @@ RunOut=$(mktemp)
 RunErr=$(mktemp)
 trap 'rm -f -- "$RunOut" "$RunErr"' EXIT
 
-# The last number in the last match of the pattern in one file, or nothing. A minus is a sign only when
-# no letter, digit, or dot comes before it: "10-20ms" reads 20, not -20 (the PowerShell meter's rule).
-metric_in() {
-    LC_ALL=C grep -oE -- "$Pattern" "$1" | tail -n 1 | LC_ALL=C awk '{
+# The last nonempty match of the pattern in one file, or nothing. Carriage returns are dropped first so
+# `$` anchors work on CRLF output, and -a keeps grep printing matches when the output holds a NUL byte.
+last_match() {
+    tr -d '\r' <"$1" | LC_ALL=C grep -a -oE -- "$Pattern" | tail -n 1
+}
+
+# The last number in a match, or nothing. A minus is a sign only when no letter, digit, or dot comes
+# before it: "10-20ms" reads 20, not -20 (the PowerShell meter's rule).
+number_in() {
+    printf '%s\n' "$1" | LC_ALL=C awk '{
         t = $0; off = 0; last = ""
         while (match(substr(t, off + 1), /([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?/)) {
             start = off + RSTART
@@ -124,7 +130,10 @@ TimedOut=0
 for ((Index = 1; Index <= Runs; Index++)); do
     Start=$(date +%s.%N)
     # </dev/null: a command that prompts gets end-of-input and fails instead of waiting for the timeout.
-    timeout --kill-after=5 "$Timeout" bash -c "$Command" </dev/null >"$RunOut" 2>"$RunErr"
+    # timeout puts itself and the command in a new process group whose id is timeout's own pid.
+    timeout --kill-after=5 "$Timeout" bash -c "$Command" </dev/null >"$RunOut" 2>"$RunErr" &
+    TimeoutPid=$!
+    wait "$TimeoutPid"
     Code=$?
     End=$(date +%s.%N)
     Elapsed=$(LC_ALL=C awk -v s="$Start" -v e="$End" 'BEGIN { printf "%.3f", e - s }')
@@ -138,6 +147,9 @@ for ((Index = 1; Index <= Runs; Index++)); do
         RunTimedOut=true
         TimedOut=$((TimedOut + 1))
         Code=-1
+        # timeout stops waiting once its direct child exits, so a descendant that ignored SIGTERM can
+        # outlive the run; kill whatever is left of the process group before the next run.
+        kill -KILL -- "-$TimeoutPid" 2>/dev/null || true
     fi
     ExitCodes+=("$Code")
 
@@ -146,8 +158,11 @@ for ((Index = 1; Index <= Runs; Index++)); do
     Note=''
     if [ "$Failed" -eq 0 ] && [ "$Guard" -eq 0 ]; then
         # stdout first: a benchmark prints its result there; stderr is the fallback for tools such as `time`.
-        Raw=$(metric_in "$RunOut")
-        [ -n "$Raw" ] || Raw=$(metric_in "$RunErr")
+        # stderr only when stdout has no match at all: a match without a usable number is no metric.
+        Match=$(last_match "$RunOut")
+        [ -n "$Match" ] || Match=$(last_match "$RunErr")
+        Raw=''
+        [ -z "$Match" ] || Raw=$(number_in "$Match")
         Value=''
         [ -z "$Raw" ] || Value=$(LC_ALL=C awk -v v="$Raw" 'BEGIN { printf "%.15g", v + 0 }')
         # A number too large for a double prints as inf or nan: that is no measurement.

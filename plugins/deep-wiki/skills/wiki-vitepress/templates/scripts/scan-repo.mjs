@@ -125,7 +125,73 @@ const MONOREPO_DIRS = ['packages', 'apps', 'libs', 'services', 'modules', 'crate
 // `XXX-XXX` placeholders, and `HACKER` do not count.
 const STRINGS = /"(?:[^"\\\n]|\\.)*"|`(?:[^`\\\n]|\\.)*`|(?<![A-Za-z0-9])[rRbBuUfF]{0,2}'(?:[^'\\\n]|\\.)*'/g
 const TODO = /(?:\/\/+|#+|\/\*+|<#|<!--|(?:^|\s)(?:--|;+|'+)|^\s*(?:\*+|%+|::|[Rr][Ee][Mm]\s))\s*(?:[-!]\s*)?\b(TODO|FIXME|HACK|XXX)\b(?=[^\w-]|$)/
-const todoTag = (line) => line.replace(STRINGS, '""').match(TODO)?.[1] ?? null
+
+// Multi-line constructs, per language family: block comments, whose lines are comment text even
+// without a comment opener, and multi-line strings, whose lines are never comments.
+const C_BLOCK = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala', 'groovy', 'cs', 'cpp', 'cc', 'cxx', 'c', 'h', 'hpp', 'go', 'rs', 'swift', 'dart', 'php', 'm', 'mm', 'sql', 'vue', 'svelte'])
+const BACKTICK_STRING = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'vue', 'svelte', 'go'])
+const TRIPLE_DOUBLE = new Set(['py', 'kt', 'kts', 'java', 'swift', 'scala', 'groovy', 'dart'])
+const TRIPLE_SINGLE = new Set(['py', 'groovy', 'dart'])
+const HTML_BLOCK = new Set(['vue', 'svelte'])
+const POWERSHELL = new Set(['ps1', 'psm1', 'psd1'])
+const HASH_LINE_COMMENT = new Set(['py', 'rb', 'sh', 'bash', 'zsh', 'pl', 'pm', 'r', 'jl', 'ex', 'exs', 'cr', 'nim', 'ps1', 'psm1', 'psd1', 'tf'])
+const TRIPLE_STRINGS = /"""[\s\S]*?"""|'''[\s\S]*?'''/g
+const BLOCK_TODO = /^\s*(?:[*#-]+\s*)?(?:[-!]\s*)?\b(TODO|FIXME|HACK|XXX)\b(?=[^\w-]|$)/
+
+/** The multi-line constructs of a file type: { open, close (a regex for the closing text), kind }. */
+function multiLineConstructs(extension) {
+  const out = []
+  if (C_BLOCK.has(extension)) out.push({ open: '/*', close: /\*\//, kind: 'comment' })
+  if (HTML_BLOCK.has(extension)) out.push({ open: '<!--', close: /-->/, kind: 'comment' })
+  if (POWERSHELL.has(extension)) {
+    out.push({ open: '<#', close: /#>/, kind: 'comment' })
+    // Here-strings end only where the closing quote starts a line.
+    out.push({ open: '@"', close: /^\s*"@/, kind: 'string' })
+    out.push({ open: "@'", close: /^\s*'@/, kind: 'string' })
+  }
+  if (BACKTICK_STRING.has(extension)) out.push({ open: '`', close: /(?<!\\)`/, kind: 'string' })
+  if (TRIPLE_DOUBLE.has(extension)) out.push({ open: '"""', close: /"""/, kind: 'string' })
+  if (TRIPLE_SINGLE.has(extension)) out.push({ open: "'''", close: /'''/, kind: 'string' })
+  return out
+}
+
+/**
+ * A line-by-line to-do matcher for one file. It remembers an open block comment (whose lines count
+ * as comments even without an opener) and an open multi-line string (whose lines never do).
+ * Returns (line) => tag | null.
+ */
+export function createTodoScanner(extension) {
+  const constructs = multiLineConstructs(extension)
+  const lineComment = HASH_LINE_COMMENT.has(extension) ? /(?<!<)#(?!>)/ : C_BLOCK.has(extension) ? (extension === 'sql' ? /--/ : /\/\//) : null
+  let open = null
+  return (line) => {
+    let rest = line
+    let tag = null
+    if (open) {
+      const end = rest.match(open.close)
+      const inside = end ? rest.slice(0, end.index) : rest
+      if (open.kind === 'comment') tag = inside.match(BLOCK_TODO)?.[1] ?? null
+      if (!end) return tag
+      rest = rest.slice(end.index + end[0].length)
+      open = null
+      if (tag) return tag
+    }
+    const stripped = rest.replace(TRIPLE_STRINGS, '""').replace(STRINGS, '""')
+    // The first construct this line opens and does not close, unless a line comment starts first.
+    const commentAt = lineComment ? (stripped.match(lineComment)?.index ?? Infinity) : Infinity
+    let first = null
+    for (const c of constructs) {
+      const at = stripped.indexOf(c.open)
+      if (at < 0 || at > commentAt) continue
+      if (stripped.slice(at + c.open.length).match(c.close)) continue
+      if (!first || at < first.at) first = { at, construct: c }
+    }
+    if (!first) return stripped.match(TODO)?.[1] ?? null
+    open = first.construct
+    const before = open.kind === 'string' ? stripped.slice(0, first.at) : stripped
+    return before.match(TODO)?.[1] ?? null
+  }
+}
 
 /** Lines in a text file; a final newline does not start another line. */
 const countLines = (text) => (text ? text.split(/\r?\n/).length - (/\n$/.test(text) ? 1 : 0) : 0)
@@ -193,7 +259,7 @@ function listFiles(root, focus, wikiRel, inGit, pathspecs = [focus || '.']) {
       untracked = new Set(others.out.split('\0').filter(Boolean))
       // Keep regular files only: a deleted file is gone, and a submodule is listed as a folder.
       // A Set: during a merge an unmerged path is listed once per index stage.
-      files = [...new Set([...tracked.out.split('\0'), ...untracked].filter(Boolean))].filter((f) => isFile(path.join(root, f)))
+      files = [...new Set([...tracked.out.split('\0'), ...untracked].filter(Boolean))].filter((f) => isFileInside(root, path.join(root, f)))
     } else inGit = false
   }
   if (!inGit) {
@@ -247,9 +313,10 @@ const labelled = (files, pairs, local) => {
   return [...found].map(([label, hits]) => ({ label, files: [...new Set(hits)].slice(0, 10), count: new Set(hits).size }))
 }
 
-const isFile = (p) => {
+/** A regular file inside `root`: a tracked symlink that resolves outside the repository is never read. */
+const isFileInside = (root, p) => {
   try {
-    return fs.statSync(p).isFile()
+    return fs.statSync(p).isFile() && relativeInside(root, p) !== null
   } catch {
     return false
   }
@@ -394,6 +461,7 @@ export function scanRepo({ repo, wiki = 'wiki' } = {}) {
     const text = readSmall(path.join(root, f))
     if (text === null) continue
     const inTest = isTest(f)
+    const todoTag = createTodoScanner(ext(f))
     text.split(/\r?\n/).forEach((line, i) => {
       const tag = todoTag(line)
       if (!tag) return
