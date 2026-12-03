@@ -36,6 +36,10 @@ jobs:
         with:
           marketplace-path: .claude-plugin/marketplace.json
           claude-cli-version: latest
+          # The action's default also warns on I1 (plugins[] sorted by name);
+          # dropping it makes an unsorted marketplace an error. Fix with
+          # .github/scripts/sort-marketplace.sh (the pre-commit hook runs it).
+          warn-invariants: "I3 I5 I8"
 
       - name: Validate every plugin (strict)
         if: ${{ !cancelled() }}

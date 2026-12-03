@@ -67,7 +67,7 @@ To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.js
 
 Issues and pull requests are welcome.
 
-Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
+Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. The hook also keeps `plugins[]` in `.claude-plugin/marketplace.json` sorted by name (it sorts and re-stages the file; needs `jq`), and CI fails on an unsorted marketplace. To sort it by hand, run `.github/scripts/sort-marketplace.sh`. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
 
 ## License
 
