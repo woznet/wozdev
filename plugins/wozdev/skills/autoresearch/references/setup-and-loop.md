@@ -52,7 +52,7 @@ experiment	commit	median	spread	status	description
 10	b2c3d4e	401.0	8.5	recheck	re-measure best (drift +2.5, under noise floor)
 ```
 
-Statuses: `baseline`, `keep`, `discard`, `crash`, `guard-fail`, `out-of-scope`, `recheck`. The commit column holds the experiment's commit even when it was reset away, so a discarded idea can still be inspected with `git show <sha>` until garbage collection.
+Statuses: `baseline`, `keep`, `discard`, `crash`, `guard-fail`, `out-of-scope`, `budget` (the wall-clock budget ended an experiment, which was then discarded), `recheck`. The commit column holds the experiment's commit even when it was reset away, so a discarded idea can still be inspected with `git show <sha>` until garbage collection.
 
 ## `NOTES.md`
 

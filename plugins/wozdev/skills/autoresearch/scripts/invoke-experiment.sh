@@ -95,9 +95,30 @@ mkdir -p -- "$(dirname -- "$LogPath")" || usage_error "cannot create the folder 
 printf '# %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$Command" >"$LogPath" || usage_error "cannot write $LogPath"
 LogFull=$(cd -- "$(dirname -- "$LogPath")" && pwd)/$(basename -- "$LogPath")
 
-RunOut=$(mktemp)
-RunErr=$(mktemp)
-trap 'rm -f -- "$RunOut" "$RunErr"' EXIT
+RunOut=''
+RunErr=''
+TimeoutPid=''
+
+# Stop what is left of the current run: timeout put itself and the command in a process group whose
+# id is timeout's own pid, so one signal reaches every process the command started in that group.
+stop_run() {
+    if [ -n "$TimeoutPid" ]; then
+        kill -KILL -- "-$TimeoutPid" 2>/dev/null || true
+        wait "$TimeoutPid" 2>/dev/null || true
+        TimeoutPid=''
+    fi
+}
+
+cleanup() {
+    stop_run
+    rm -f -- "$RunOut" "$RunErr"
+}
+
+# A cancelled meter must not leave its command running: stop it, then exit with the usual signal code.
+trap cleanup EXIT
+trap 'cleanup; trap - EXIT; exit 130' INT
+trap 'cleanup; trap - EXIT; exit 143' TERM
+trap 'cleanup; trap - EXIT; exit 129' HUP
 
 # The last nonempty match of the pattern in one file, or nothing. Carriage returns are dropped first so
 # `$` anchors work on CRLF output, and -a keeps grep printing matches when the output holds a NUL byte.
@@ -128,13 +149,19 @@ Failures=0
 TimedOut=0
 
 for ((Index = 1; Index <= Runs; Index++)); do
+    # Fresh files per run: a process the previous run left behind can never write into this run's output.
+    rm -f -- "$RunOut" "$RunErr"
+    RunOut=$(mktemp)
+    RunErr=$(mktemp)
     Start=$(date +%s.%N)
     # </dev/null: a command that prompts gets end-of-input and fails instead of waiting for the timeout.
-    # timeout puts itself and the command in a new process group whose id is timeout's own pid.
     timeout --kill-after=5 "$Timeout" bash -c "$Command" </dev/null >"$RunOut" 2>"$RunErr" &
     TimeoutPid=$!
     wait "$TimeoutPid"
     Code=$?
+    # A run ends with its process group: a background child that outlived the command (or a descendant
+    # that ignored SIGTERM after a timeout) is killed before the output is read or the next run starts.
+    stop_run
     End=$(date +%s.%N)
     Elapsed=$(LC_ALL=C awk -v s="$Start" -v e="$End" 'BEGIN { printf "%.3f", e - s }')
     Seconds+=("$Elapsed")
@@ -147,9 +174,6 @@ for ((Index = 1; Index <= Runs; Index++)); do
         RunTimedOut=true
         TimedOut=$((TimedOut + 1))
         Code=-1
-        # timeout stops waiting once its direct child exits, so a descendant that ignored SIGTERM can
-        # outlive the run; kill whatever is left of the process group before the next run.
-        kill -KILL -- "-$TimeoutPid" 2>/dev/null || true
     fi
     ExitCodes+=("$Code")
 

@@ -130,6 +130,10 @@ const TODO = /(?:\/\/+|#+|\/\*+|<#|<!--|(?:^|\s)(?:--|;+|'+)|^\s*(?:\*+|%+|::|[R
 // without a comment opener, and multi-line strings, whose lines are never comments.
 const C_BLOCK = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'java', 'kt', 'kts', 'scala', 'groovy', 'cs', 'cpp', 'cc', 'cxx', 'c', 'h', 'hpp', 'go', 'rs', 'swift', 'dart', 'php', 'm', 'mm', 'sql', 'vue', 'svelte'])
 const BACKTICK_STRING = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'vue', 'svelte', 'go'])
+const JS_FAMILY = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'vue', 'svelte'])
+// A JavaScript regex literal: a slash where an expression starts (after an operator, an opening
+// bracket, or `return`/`typeof`), never `//` or `/*`, then the body with escapes and classes.
+const REGEX_LITERAL = /(?<=(?:^|[=(,:;!&|?{}[\]+\-*%<>~^]|\breturn|\btypeof)\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[dgimsuvy]*/g
 const TRIPLE_DOUBLE = new Set(['py', 'kt', 'kts', 'java', 'swift', 'scala', 'groovy', 'dart'])
 const TRIPLE_SINGLE = new Set(['py', 'groovy', 'dart'])
 const HTML_BLOCK = new Set(['vue', 'svelte'])
@@ -162,6 +166,16 @@ function multiLineConstructs(extension) {
  */
 export function createTodoScanner(extension) {
   const constructs = multiLineConstructs(extension)
+  const regexLiterals = JS_FAMILY.has(extension)
+  // Empty literals with the quote kept (`''`, `""`), so an unclosed `'''` or `"""` stays visible; regex
+  // literals first in JavaScript, so `/`/g` or `/"/` cannot open a string.
+  const maskLiterals = (text) =>
+    (regexLiterals ? text.replace(REGEX_LITERAL, '/r/') : text)
+      .replace(TRIPLE_STRINGS, (m) => m[0].repeat(2))
+      .replace(STRINGS, (m) => {
+        const quote = m.match(/["'`]/)[0]
+        return quote + quote
+      })
   const lineComment = HASH_LINE_COMMENT.has(extension) ? /(?<!<)#(?!>)/ : C_BLOCK.has(extension) ? (extension === 'sql' ? /--/ : /\/\//) : null
   let open = null
   return (line) => {
@@ -176,7 +190,7 @@ export function createTodoScanner(extension) {
       open = null
       if (tag) return tag
     }
-    const stripped = rest.replace(TRIPLE_STRINGS, '""').replace(STRINGS, '""')
+    const stripped = maskLiterals(rest)
     // The first construct this line opens and does not close, unless a line comment starts first.
     const commentAt = lineComment ? (stripped.match(lineComment)?.index ?? Infinity) : Infinity
     let first = null
@@ -289,7 +303,6 @@ function listFiles(root, focus, wikiRel, inGit, pathspecs = [focus || '.']) {
   const wikiPrefixes = wikiRel ? [wikiRel, focus ? `${focus}/${wikiRel}` : null].filter(Boolean).map((w) => `${w.replace(/\/+$/, '')}/`.toLowerCase()) : []
   const start = focus ? focus.split('/').length : 0
   const kept = files
-    .map((f) => f.replace(/\\/g, '/'))
     .filter((f) => !wikiPrefixes.some((w) => f.toLowerCase().startsWith(w)) && !excluded(f, dotnetBins, inGit, start, untracked))
     .sort((a, b) => a.localeCompare(b))
   return { files: kept, viaGit: inGit }
@@ -515,8 +528,17 @@ export function scanRepo({ repo, wiki = 'wiki' } = {}) {
       (d) => `package folder: ${focus ? `${focus}/` : ''}${d}/`,
     ),
   ]
-  const rootPackage = readSmall(path.join(root, focus, 'package.json'))
-  if (rootPackage && /"workspaces"\s*:/.test(rootPackage)) monorepo.push('package.json declares workspaces')
+  // Only listed files are read: they passed the regular-file and inside-the-repository checks. The
+  // focus's package.json and the repository's own both count, so a focus scan still sees workspaces.
+  const readable = new Set(withRepoLevel)
+  for (const pkg of [...new Set([focus ? `${focus}/package.json` : 'package.json', 'package.json'])]) {
+    if (!readable.has(pkg)) continue
+    const text = readSmall(path.join(root, pkg))
+    if (text && /"workspaces"\s*:/.test(text)) {
+      monorepo.push(`${pkg} declares workspaces`)
+      break
+    }
+  }
 
   return {
     root: posix(root),

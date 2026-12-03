@@ -192,8 +192,15 @@ function Invoke-CommandRun {
         # Read both streams asynchronously so a full pipe buffer cannot deadlock the child.
         $StdOutTask = $Process.StandardOutput.ReadToEndAsync()
         $StdErrTask = $Process.StandardError.ReadToEndAsync()
-        # WaitForExit(int) returns when the child exits; it does not wait for the pipes to close.
-        $TimedOut = -not $Process.WaitForExit($LimitMs)
+        # WaitForExit(int) returns when the child exits; it does not wait for the pipes to close. Wait in
+        # short slices: one long blocking call would keep Ctrl+C from stopping the meter until it returned.
+        $TimedOut = $false
+        while (-not $Process.WaitForExit(200)) {
+            if ($Watch.ElapsedMilliseconds -ge $LimitMs) {
+                $TimedOut = $true
+                break
+            }
+        }
         if ($TimedOut) {
             Stop-ProcessTree -Process $Process
             $null = $Process.WaitForExit(5000)
@@ -227,6 +234,10 @@ function Invoke-CommandRun {
         }
     }
     finally {
+        # A meter stopped mid-run (Ctrl+C) must not leave the command running.
+        if (-not $Process.HasExited) {
+            Stop-ProcessTree -Process $Process
+        }
         $Process.Dispose()
     }
 }

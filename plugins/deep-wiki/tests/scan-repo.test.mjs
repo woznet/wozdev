@@ -491,3 +491,37 @@ test('to-do markers: multi-line strings are skipped and lines inside block comme
     'a.js:5:TODO', 'a.js:7:FIXME', 'b.py:4:HACK', 'c.ps1:5:TODO', 'd.js:2:TODO', 'd.js:4:XXX',
   ])
 })
+
+test('to-do markers: an open triple-single-quoted string and a JavaScript regex literal are handled', (t) => {
+  const dir = folder(t, {
+    'a.py': ["TEXT = '''", '# TODO: inside a triple-single-quoted string', "'''", '# FIXME: real'].join('\n'),
+    'b.js': ['const backtick = /`/g', '// TODO: real after a regex literal', 'const q = /"/', 'const ratio = a / b // HACK: real after division'].join('\n'),
+  })
+  assert.deepEqual(scanRepo({ repo: dir }).todos.items.map((i) => `${i.path}:${i.line}:${i.tag}`), ['a.py:4:FIXME', 'b.js:2:TODO', 'b.js:4:HACK'])
+})
+
+test('a focus scan still sees workspaces declared in the repository root package.json', (t) => {
+  const dir = folder(t, { 'package.json': '{ "workspaces": ["packages/*"] }\n', 'packages/api/package.json': '{ "name": "api" }\n', 'packages/api/index.js': 'export {}\n' })
+  try {
+    git(dir, 'init', '-q')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', 'first')
+  } catch {
+    return t.skip('git is not available')
+  }
+  assert.ok(scanRepo({ repo: path.join(dir, 'packages', 'api') }).monorepo.includes('package.json declares workspaces'))
+})
+
+test('a file name with a backslash is kept as it is and never resolves outside the repository', (t) => {
+  // On Windows a backslash is a path separator, so such a name cannot exist there.
+  if (process.platform === 'win32') return t.skip('a backslash cannot be part of a Windows file name')
+  const dir = folder(t, {})
+  try {
+    fs.mkdirSync(path.join(dir, 'src'))
+    fs.writeFileSync(path.join(dir, 'src', 'a\..\..\settings.py'), '# TODO: inside the repository\n')
+  } catch {
+    return t.skip('this file system does not allow a backslash in a file name')
+  }
+  const scan = scanRepo({ repo: dir })
+  assert.deepEqual(scan.todos.items.map((i) => i.path), ['src/a\..\..\settings.py'])
+})
