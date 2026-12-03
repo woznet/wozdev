@@ -8,6 +8,8 @@ name: validate-plugins
 #    (I1-I11), and validates the in-repo plugin folders a change touches.
 # 2. `claude plugin validate --strict` on every plugin, changed or not, so a
 #    CLI upgrade that tightens a check is caught on the next run.
+# 3. Plugin descriptions are at most 500 characters, a limit Claude enforces
+#    on sync that `claude plugin validate` does not check.
 #
 # Pinned to a claude-plugins-community commit (it has no releases); bump the
 # SHA to pick up newer checks.
@@ -40,6 +42,10 @@ jobs:
           # dropping it makes an unsorted marketplace an error. Fix with
           # .github/scripts/sort-marketplace.sh (the pre-commit hook runs it).
           warn-invariants: "I3 I5 I8"
+
+      - name: Check plugin description length (max 500 characters)
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/check-description-length.sh
 
       - name: Validate every plugin (strict)
         if: ${{ !cancelled() }}

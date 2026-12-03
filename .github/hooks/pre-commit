@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Sort marketplace.json plugin entries, then block commits that change a
-# plugin's components without bumping that plugin's version.
+# Sort marketplace.json plugin entries, block plugin descriptions over 500
+# characters, then block commits that change a plugin's components without
+# bumping that plugin's version.
 scripts="$(git rev-parse --show-toplevel)/.github/scripts"
 bash "$scripts/sort-marketplace.sh" --staged || exit 1
+bash "$scripts/check-description-length.sh" --staged || exit 1
 exec bash "$scripts/check-version-bump.sh" --staged

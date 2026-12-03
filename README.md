@@ -58,7 +58,7 @@ Use `deep-wiki@wozdev` in place of `wozdev@wozdev` to update deep-wiki.
 plugins/
 ├── wozdev/                       # .claude-plugin/plugin.json, skills/
 └── deep-wiki/                    # .claude-plugin/plugin.json, agents/, commands/, skills/
-.github/                          # Version-bump check (CI workflow, pre-commit hook)
+.github/                          # Version-bump, sort, and description-length checks (CI, pre-commit hook)
 ```
 
 To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.json`, then add an entry with `"source": "./plugins/<name>"` to `.claude-plugin/marketplace.json`.
@@ -67,7 +67,7 @@ To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.js
 
 Issues and pull requests are welcome.
 
-Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. The hook also keeps `plugins[]` in `.claude-plugin/marketplace.json` sorted by name (it sorts and re-stages the file; needs `jq`), and CI fails on an unsorted marketplace. To sort it by hand, run `.github/scripts/sort-marketplace.sh`. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
+Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. The hook also keeps `plugins[]` in `.claude-plugin/marketplace.json` sorted by name (it sorts and re-stages the file; needs `jq`), and CI fails on an unsorted marketplace. To sort it by hand, run `.github/scripts/sort-marketplace.sh`. The hook and CI also reject any plugin description longer than 500 characters, in `marketplace.json` or a `plugin.json`, because Claude warns on sync about longer ones; check by hand with `.github/scripts/check-description-length.sh`. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
 
 ## License
 
