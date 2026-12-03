@@ -266,9 +266,10 @@ export default withMermaid(
       logo: '/logo.svg',
       nav: [
         { text: 'Home', link: '/' },
-        // Only what exists: single-page and crisp runs may not write onboarding or a changelog.
+        // Only what exists: single-page and crisp runs may not write onboarding, a changelog, or a concerns report.
         ...(hasPage('onboarding/index.md') ? [{ text: 'Onboarding', link: '/onboarding/' }] : []),
         ...(hasPage('changelog.md') ? [{ text: 'Changelog', link: '/changelog' }] : []),
+        ...(hasPage('concerns.md') ? [{ text: 'Concerns', link: '/concerns' }] : []),
       ],
       sidebar: buildSidebar(),
       outline: { level: [2, 3] },

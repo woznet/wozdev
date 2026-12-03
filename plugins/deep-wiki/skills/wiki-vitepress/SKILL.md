@@ -4,7 +4,7 @@ description: Use when generated wiki Markdown needs to become a browsable VitePr
 license: MIT
 metadata:
   author: Microsoft (forked)
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # Wiki VitePress Packager
@@ -50,7 +50,7 @@ To change one value later (for example the base path), run the installed copy wi
 
 The sidebar is built at build time; you never edit it:
 
-- Order: Home, Onboarding (expanded), every `NN-name/` folder (first three expanded), other folders such as `research/`, then a "More" group for other root pages such as `changelog.md`.
+- Order: Home, Onboarding (expanded), every `NN-name/` folder (first three expanded), other folders such as `research/`, then a "More" group for other root pages such as `changelog.md` and `concerns.md`.
 - A group's label is the section's `name` in `catalogue.json`, then the `title` of its `index.md` (if 60 characters or fewer), then the folder name in title case. The group heading links to the section's `index.md`.
 - Pages follow catalogue order, then file name.
 
@@ -93,7 +93,7 @@ Requires Node 22.12 or newer (Mermaid 12). The build runs `check-wiki.mjs . --si
 |---------|-------|-----|
 | `Invalid end tag` / `Element is missing end tag` | Tag-shaped text such as `<T>` outside code | Wrap it in backticks; the checker reports it as `bare-tag` |
 | Build fails with `... is not defined` while rendering a page | `{{ }}` in prose is evaluated by Vue | Put the expression in backticks |
-| YAML error in frontmatter | Unquoted `title` or `description` containing `: ` or `#`, or a backslash or quote inside double quotes | Double-quote both values; write `\\` and `\"`, or use single quotes |
+| YAML error in frontmatter | Unquoted `title` or `description` containing `:` followed by a space, or `#`, or a backslash or quote inside double quotes | Double-quote both values; write `\\` and `\"`, or use single quotes |
 | `Found dead link` fails the build | A relative link to a page that does not exist, a folder link (`./02-architecture`), or a link to a file outside `wiki/` | Link the page file (`index.md` for a section); do not set `ignoreDeadLinks: true` |
 | Sidebar group shows a sentence | A hand-written section `index.md` with a bad `title` | `node wiki/scripts/gen-section-indexes.mjs wiki --force` |
 | Tables or code spill into the right-hand outline | An old or edited `custom.css` | Rerun `init-wiki.mjs` with `--write-mode regenerate` |

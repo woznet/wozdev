@@ -4,7 +4,7 @@ description: Use when the user wants llms.txt or llms-full.txt files, an LLM-rea
 license: MIT
 metadata:
   author: Microsoft (forked)
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # llms.txt Generator
@@ -51,7 +51,7 @@ Never write or edit these files by hand. Change the input or the pages and rerun
 | `summary` | "Home Assistant app that runs declared PowerShell scripts through a dispatcher, with a web editor and a bundled HA integration." | "A powerful, flexible automation platform." |
 | `context` | "Scripts run in threads of one process, not separate processes, so module state is shared." | Restating the summary, or general facts about the language |
 | `descriptions` | "Request and result contract, per-source policy, and the output files a run leaves behind." | "Contract documentation" |
-| `optional` | Executive and PM guides, the changelog, research reports, contribution docs | Architecture or getting-started pages |
+| `optional` | Executive and PM guides, the changelog, the concerns report, research reports, contribution docs | Architecture or getting-started pages |
 
 Override a description only when the page's own is vague; the better fix is the page's frontmatter.
 

@@ -4,7 +4,7 @@ description: Use when planning documentation for a code repository - creating a 
 license: MIT
 metadata:
   author: Microsoft (forked)
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # Wiki Architect
@@ -24,7 +24,7 @@ Load `deep-wiki:wiki-conventions` if it is not already loaded. It defines reposi
 
 ## Procedure
 
-1. **Scan** the file tree (skip `node_modules/`, `dist/`, `.git/`, vendored code, and `wiki/` itself) and read the README. Treat agent tooling folders (`.claude/`, `.cursor/`, `.github/skills/`) as vendored, and archived or forward-looking design docs as out of scope; name both in your report.
+1. **Scan** with `node wiki/scripts/scan-repo.mjs --repo .` (conventions section 10; with a focus, `--repo <focus folder>`) and use its tree, manifests, entry points, languages, and CI sections as the starting map. It already skips dependency and build folders, ignored files, and `wiki/`; skip vendored code yourself. When `wiki/scripts/` does not exist, run the plugin copy instead, as conventions section 10 says (`node "<vitepress skill dir>/templates/scripts/scan-repo.mjs"` with the same arguments). Only when you do not know the `deep-wiki:wiki-vitepress` skill's base directory, list the tree yourself (skip `node_modules/`, `dist/`, `.git/`, vendored code, and `wiki/`). Then read the README. Treat agent tooling folders (`.claude/`, `.cursor/`, `.github/skills/`) as vendored, and archived or forward-looking design docs as out of scope; name both in your report.
 2. **Detect** languages (from extensions and manifests: `package.json`, `pyproject.toml`, `*.csproj`, `Cargo.toml`, `go.mod`, `pom.xml`, `*.psd1`, `Dockerfile`, …), frameworks, entry points, build and CI configuration, and key technologies (datastores, messaging, protocols).
 3. **Identify** the natural decomposition: layers, modules, services, and their boundaries. Read enough code to confirm each boundary instead of trusting folder names.
 4. **Write** the catalogue to `wiki/catalogue.json` (create `wiki/` if needed) using the schema below.
