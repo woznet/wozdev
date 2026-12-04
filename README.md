@@ -61,16 +61,17 @@ Turn toolsets on per project, so a project gets only the ones it uses. Each meth
 
 Add `-Disable` to turn toolsets off, `-SkipInstall` to skip npm, or `-WhatIf` to preview.
 
-**With no script**, install the plugins yourself at project scope:
+**With no script**, declare the marketplace in the project, then install the plugins at project scope. If your user settings already list the marketplace by another source (such as `https://github.com/woznet/wozdev.git`), use that same source in every line, or Claude Code refuses the declaration:
 
 ```bash
+claude plugin marketplace add woznet/wozdev --scope project
 claude plugin install home-assistant-skills --marketplace woznet/wozdev --scope project
 claude plugin install yaml-toolset --marketplace woznet/wozdev --scope project
 claude plugin install typescript-toolset --marketplace woznet/wozdev --scope project
 claude plugin install python-toolset --marketplace woznet/wozdev --scope project
 ```
 
-Home Assistant is the first two lines together. Run `/reload-plugins` or restart Claude Code afterward so the language servers start.
+Home Assistant is the two lines after the marketplace line together. Run `/reload-plugins` or restart Claude Code afterward so the language servers start.
 
 To try a plugin without installing it, clone the repository and point Claude Code at the plugin's folder:
 

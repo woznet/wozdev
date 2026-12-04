@@ -9,8 +9,10 @@
     then runs 'claude plugin install <name> --marketplace <source> --scope project' for each plugin.
     The wozdev plugin itself is not needed.
 
-    It also checks that each toolset's language server is on PATH and installs it with npm when it is missing,
-    and disables older plugins that would start a second server for the same language
+    It also checks that each toolset's language server is on PATH (and, for TypeScript, is version 7 or later,
+    which has tsc --lsp) and installs it with npm when it is missing or too old. It reads the effective plugin
+    state across user, project and local settings, and disables at project scope any older plugin that would
+    start a second server for the same language
     (typescript-lsp@claude-plugins-official, pyright-lsp@claude-plugins-official, yaml-lsp-local@local-ha-plugins).
 
     HomeAssistant includes Yaml.
@@ -88,6 +90,8 @@ $ToolsetMap = @{
         Includes = @()
         Binary   = 'tsc'
         Install  = @('install', '-g', 'typescript@latest')
+        # tsc --lsp exists only from TypeScript 7.
+        MinMajor = 7
         Legacy   = @('typescript-lsp@claude-plugins-official')
     }
     Python        = @{
@@ -146,26 +150,39 @@ function Get-KnownMarketplaceSource {
     }
 }
 
-function Get-EnabledPlugin {
+function Get-PluginSetting {
     [CmdletBinding()]
-    [OutputType([string])]
+    [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)]
-        [string]$ProjectPath
+        [string]$SettingsPath
     )
 
-    $SettingsPath = Join-Path -Path $ProjectPath -ChildPath '.claude\settings.json'
+    $Result = @{}
     if (-not (Test-Path -LiteralPath $SettingsPath)) {
+        $Result
         return
     }
     $Settings = Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json
-    if ($null -eq $Settings.enabledPlugins) {
-        return
-    }
-    foreach ($Property in $Settings.enabledPlugins.PSObject.Properties) {
-        if ($Property.Value -eq $true) {
-            $Property.Name
+    if ($null -ne $Settings.enabledPlugins) {
+        foreach ($Property in $Settings.enabledPlugins.PSObject.Properties) {
+            $Result[$Property.Name] = ($Property.Value -eq $true)
         }
+    }
+    $Result
+}
+
+function Get-MajorVersion {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Command
+    )
+
+    $Output = (& $Command --version 2>&1) -join ' '
+    if ($Output -match '(\d+)\.\d+') {
+        [int]$Matches[1]
     }
 }
 
@@ -192,7 +209,16 @@ foreach ($Name in $Toolset) {
 }
 
 $ProjectPath = (Resolve-Path -LiteralPath $Path).Path
-$Enabled = @(Get-EnabledPlugin -ProjectPath $ProjectPath)
+# Effective plugin state: user settings, then project, then local (each later scope overrides the earlier).
+$UserState = Get-PluginSetting -SettingsPath (Join-Path -Path $HOME -ChildPath '.claude\settings.json')
+$ProjectState = Get-PluginSetting -SettingsPath (Join-Path -Path $ProjectPath -ChildPath '.claude\settings.json')
+$LocalState = Get-PluginSetting -SettingsPath (Join-Path -Path $ProjectPath -ChildPath '.claude\settings.local.json')
+$Effective = @{}
+foreach ($State in @($UserState, $ProjectState, $LocalState)) {
+    foreach ($Key in $State.Keys) {
+        $Effective[$Key] = $State[$Key]
+    }
+}
 $Verb = if ($Disable) { 'disable' } else { 'enable' }
 
 Push-Location -LiteralPath $ProjectPath
@@ -218,7 +244,7 @@ try {
         foreach ($Plugin in $Entry.Plugins) {
             $PluginId = '{0}@{1}' -f $Plugin, $MarketplaceName
             if ($Disable) {
-                if ($Enabled -notcontains $PluginId) {
+                if ($Effective[$PluginId] -ne $true) {
                     $Actions.Add(('{0} not enabled' -f $PluginId))
                     continue
                 }
@@ -233,13 +259,19 @@ try {
                 Invoke-Claude -ArgumentList $ClaudeArgs
                 $Actions.Add(('{0}d {1}' -f $Verb, $PluginId))
             }
+            if ($LocalState.ContainsKey($PluginId) -and $LocalState[$PluginId] -eq [bool]$Disable) {
+                Write-Warning ('.claude\settings.local.json sets {0} to {1}, which overrides the project setting. Remove that entry to {2} it.' -f $PluginId, $LocalState[$PluginId], $Verb)
+            }
         }
 
         # Turn off older plugins that would run a second server for the same language.
         if (-not $Disable) {
             foreach ($LegacyId in $Entry.Legacy) {
-                if ($Enabled -notcontains $LegacyId) {
+                if ($Effective[$LegacyId] -ne $true) {
                     continue
+                }
+                if ($LocalState[$LegacyId] -eq $true) {
+                    Write-Warning ('.claude\settings.local.json enables {0}, which overrides the project setting and runs a second server. Remove that entry.' -f $LegacyId)
                 }
                 $Description = ('disable {0} in {1} (replaced by {2})' -f $LegacyId, $ProjectPath, ($Entry.Plugins -join ', '))
                 if ($PSCmdlet.ShouldProcess($Description, ('Are you sure you want to {0}?' -f $Description), 'Toolset')) {
@@ -251,23 +283,34 @@ try {
 
         $BinaryStatus = 'n/a'
         if ($Entry.Binary) {
-            if (Get-Command -Name $Entry.Binary -CommandType Application -ErrorAction SilentlyContinue) {
-                $BinaryStatus = 'installed'
-            }
-            elseif ($Disable) {
+            $InstallText = ('npm {0}' -f ($Entry.Install -join ' '))
+            $Problem = $null
+            if (-not (Get-Command -Name $Entry.Binary -CommandType Application -ErrorAction SilentlyContinue)) {
                 $BinaryStatus = 'missing'
+                $Problem = ('{0} is not on PATH' -f $Entry.Binary)
             }
-            elseif ($SkipInstall) {
-                $BinaryStatus = 'missing'
-                Write-Warning ('{0} is not on PATH. Install it with: npm {1}' -f $Entry.Binary, ($Entry.Install -join ' '))
-            }
-            elseif (-not (Get-Command -Name 'npm' -ErrorAction SilentlyContinue)) {
-                $BinaryStatus = 'missing'
-                Write-Warning ('{0} is not on PATH and npm is not available. Install Node.js, then run: npm {1}' -f $Entry.Binary, ($Entry.Install -join ' '))
+            elseif ($Entry.MinMajor) {
+                $Major = Get-MajorVersion -Command $Entry.Binary
+                if ($null -eq $Major -or $Major -lt $Entry.MinMajor) {
+                    $BinaryStatus = ('outdated ({0})' -f $Major)
+                    $Problem = ('{0} is version {1}; this toolset needs {2} or later' -f $Entry.Binary, $Major, $Entry.MinMajor)
+                }
+                else {
+                    $BinaryStatus = 'installed'
+                }
             }
             else {
-                $Description = ('npm {0}' -f ($Entry.Install -join ' '))
-                if ($PSCmdlet.ShouldProcess($Description, ('Are you sure you want to run {0}?' -f $Description), 'Language server')) {
+                $BinaryStatus = 'installed'
+            }
+
+            if ($Problem -and -not $Disable) {
+                if ($SkipInstall) {
+                    Write-Warning ('{0}. Install it with: {1}' -f $Problem, $InstallText)
+                }
+                elseif (-not (Get-Command -Name 'npm' -ErrorAction SilentlyContinue)) {
+                    Write-Warning ('{0} and npm is not available. Install Node.js, then run: {1}' -f $Problem, $InstallText)
+                }
+                elseif ($PSCmdlet.ShouldProcess($InstallText, ('Are you sure you want to run {0}?' -f $InstallText), 'Language server')) {
                     $NpmArgs = $Entry.Install
                     $NpmOutput = & npm @NpmArgs 2>&1
                     if ($LASTEXITCODE -ne 0) {
@@ -278,9 +321,6 @@ try {
                         $BinaryStatus = 'installed now'
                         $Actions.Add(('installed {0}' -f $Entry.Binary))
                     }
-                }
-                else {
-                    $BinaryStatus = 'missing'
                 }
             }
         }
