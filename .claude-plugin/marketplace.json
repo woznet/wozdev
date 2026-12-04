@@ -18,9 +18,10 @@
       "name": "home-assistant-skills",
       "source": {
         "source": "github",
-        "repo": "homeassistant-ai/skills"
+        "repo": "homeassistant-ai/skills",
+        "sha": "0e4850d3085804d6aeae4b2b8559499d95c4ae29"
       },
-      "description": "Home Assistant toolset: best-practice skills for automations, helpers, scripts, scenes, blueprints, device control, dashboards, AppDaemon apps, and backups (re-listed from homeassistant-ai/skills; pair it with yaml-toolset)",
+      "description": "Home Assistant toolset: best-practice skills for automations, helpers, scripts, scenes, blueprints, device control, dashboards, AppDaemon apps, and backups (re-listed from homeassistant-ai/skills at a pinned commit; pair it with yaml-toolset)",
       "category": "toolset"
     },
     {

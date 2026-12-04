@@ -106,7 +106,7 @@ plugins/
 .github/                          # Version-bump, sort, and description-length checks (CI, pre-commit hook)
 ```
 
-`home-assistant-skills` has no folder here: its marketplace entry points at the upstream GitHub repository.
+`home-assistant-skills` has no folder here: its marketplace entry points at the upstream GitHub repository, pinned to a commit `sha` (CI rejects unpinned external plugins). To pick up upstream changes, move the `sha` to a newer commit.
 
 To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.json`, then add an entry with `"source": "./plugins/<name>"` to `.claude-plugin/marketplace.json`.
 
