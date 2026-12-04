@@ -8,8 +8,8 @@ Woz's Claude Code plugin marketplace. Add it once, then install whichever plugin
 
 |                                                                                                                                        | Plugin                                     | What it does                                                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| <img src="plugins/wozdev/.claude-plugin/icon.png" alt="wozdev icon: a prompt chevron fanning out to three sub-agent nodes" width="48"> | [`wozdev`](plugins/wozdev/README.md)       | House-style skills with bundled checkers for Markdown and PowerShell, a prompt optimizer, a sub-agent orchestrator, a build doc writer, and a PRD and spec writer                                |
-| <img src="plugins/deep-wiki/.claude-plugin/icon.png" alt="deep-wiki icon: a wiki page with a diagram and text lines" width="48">       | [`deep-wiki`](plugins/deep-wiki/README.md) | Generates Mermaid-rich, source-cited wikis for code repositories: a dark-mode VitePress site, onboarding guides, deep research, `AGENTS.md`, and `llms.txt` (fork of microsoft/skills deep-wiki) |
+| <img src="plugins/wozdev/.claude-plugin/icon.png" alt="wozdev icon: a prompt chevron fanning out to three sub-agent nodes" width="48"> | [`wozdev`](plugins/wozdev/README.md)       | House-style skills with bundled checkers for Markdown and PowerShell, a prompt optimizer, a sub-agent orchestrator, a build doc writer, a PRD and spec writer, and an autoresearch experiment loop |
+| <img src="plugins/deep-wiki/.claude-plugin/icon.png" alt="deep-wiki icon: a wiki page with a diagram and text lines" width="48">       | [`deep-wiki`](plugins/deep-wiki/README.md) | Generates Mermaid-rich, source-cited wikis for code repositories: a dark-mode VitePress site, onboarding guides, deep research, a risk and technical-debt report, `AGENTS.md`, and `llms.txt` (fork of microsoft/skills deep-wiki) |
 
 <!-- rumdl-enable MD033 -->
 
@@ -103,7 +103,7 @@ plugins/
 ├── typescript-toolset/           # .claude-plugin/plugin.json, .lsp.json, hooks/
 ├── python-toolset/               # .claude-plugin/plugin.json, .lsp.json, hooks/
 └── yaml-toolset/                 # .claude-plugin/plugin.json, .lsp.json, hooks/
-.github/                          # Version-bump check (CI workflow, pre-commit hook)
+.github/                          # Version-bump, sort, and description-length checks (CI, pre-commit hook)
 ```
 
 `home-assistant-skills` has no folder here: its marketplace entry points at the upstream GitHub repository.
@@ -114,7 +114,7 @@ To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.js
 
 Issues and pull requests are welcome.
 
-Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
+Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. The hook also keeps `plugins[]` in `.claude-plugin/marketplace.json` sorted by name (it sorts and re-stages the file; needs `jq`), and CI fails on an unsorted marketplace. To sort it by hand, run `.github/scripts/sort-marketplace.sh`. The hook and CI also reject any plugin description longer than 500 characters, in `marketplace.json` or a `plugin.json`, because Claude warns on sync about longer ones; check by hand with `.github/scripts/check-description-length.sh`. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
 
 ## License
 

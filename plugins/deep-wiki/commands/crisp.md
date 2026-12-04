@@ -16,10 +16,10 @@ Load `deep-wiki:wiki-conventions`, `deep-wiki:wiki-page-writer`, and `deep-wiki:
    - **With a focus argument:** stop. Suggest `/deep-wiki:generate <focus>` or `/deep-wiki:page <topic>`, which add to an existing wiki without deleting anything.
    - **Without one:** ask: replace the wiki with a crisp one, or stop. If the user chooses replace:
      - The write mode is `regenerate`; on a fresh repository it is `fill-missing`.
-     - List by exact path: every page under `wiki/NN-*/`, `wiki/catalogue.json`, `wiki/index.md`, and the onboarding guides other than `contributor-guide.md` (this run rewrites that one). `wiki/research/` and `wiki/changelog.md` are kept. Ask to delete the listed paths. If the user declines, stop.
+     - List by exact path: every page under `wiki/NN-*/`, `wiki/catalogue.json`, `wiki/index.md`, and the onboarding guides other than `contributor-guide.md` (this run rewrites that one). `wiki/research/`, `wiki/changelog.md`, and `wiki/concerns.md` are kept. Ask to delete the listed paths. If the user declines, stop.
      - Delete `wiki/catalogue.json` now, so the page checks in Phase 2 treat unwritten siblings as pending. Delete the rest after Phase 2, skipping any path this run wrote.
-3. Resolve `REPO_URL`, `HOST`, and `BRANCH`, then run the bootstrap command from conventions section 10, which says which flags to pass. Crisp always records depth `crisp`: with no `wiki/.deep-wiki.json`, pass all four flags with `--depth crisp`; when the file exists (replacing a wiki, or a wiki that so far holds only guides, research, or a changelog), pass `--scripts-only --depth crisp`.
-4. Scan once. List the tree to depth 3 (skip `node_modules/`, `.git/`, `dist/`, `wiki/`), then read the README, the manifests, and at most 10–15 key source files (entry points, main config, 2–3 core modules). Batch the reads and don't re-read files.
+3. Resolve `REPO_URL`, `HOST`, and `BRANCH`, then run the bootstrap command from conventions section 10, which says which flags to pass. Crisp always records depth `crisp`: with no `wiki/.deep-wiki.json`, pass all four flags with `--depth crisp`; when the file exists (replacing a wiki, or a wiki that so far holds only guides, research, a changelog, or a concerns report), pass `--scripts-only --depth crisp`.
+4. Scan once. Run `node wiki/scripts/scan-repo.mjs --repo .` (with a focus, `--repo <focus folder>`) for the tree, manifests, entry points, and tooling, then read the README, the manifests, and at most 10–15 key source files (entry points, main config, 2–3 core modules). Batch the reads and don't re-read files.
 
 ## Phase 2: Pages and Onboarding (parallel)
 
@@ -46,7 +46,7 @@ Follow `deep-wiki:wiki-vitepress` Steps 1–3 and skip the build:
 1. Run `init-wiki.mjs`. Pass `--title` and `--description` only when `wiki/.vitepress/config.mts` does not exist or the user chose replace (then also `--write-mode regenerate`).
 2. Write `wiki/index.md`. A crisp wiki has no section indexes, so the landing page links each section's page directly.
 3. Run `node wiki/scripts/gen-section-indexes.mjs wiki`; with no catalogue it writes only the onboarding hub.
-4. Run `node wiki/scripts/check-wiki.mjs wiki --pending` and fix every error in the pages this run wrote. Report errors in pages it kept (`research/`, `changelog.md`); do not edit them. The llms files do not exist yet.
+4. Run `node wiki/scripts/check-wiki.mjs wiki --pending` and fix every error in the pages this run wrote. Report errors in pages it kept (`research/`, `changelog.md`, `concerns.md`); do not edit them. The llms files do not exist yet.
 
 ## Phase 4: Agent Files and llms.txt
 
@@ -61,6 +61,7 @@ Follow `deep-wiki:wiki-vitepress` Steps 1–3 and skip the build:
    - Preview: `npm --prefix wiki install`, then `npm --prefix wiki run dev`
    - Publish to GitHub Pages, only when `HOST` is `github` and the remote is on github.com: `/deep-wiki:deploy`
    - Deeper coverage and all four onboarding guides: `/deep-wiki:generate` (choose regenerate there)
+   - A risk and technical-debt report: `/deep-wiki:concerns --write`
 
 ## Arguments
 

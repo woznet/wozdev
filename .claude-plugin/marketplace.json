@@ -9,15 +9,9 @@
   },
   "plugins": [
     {
-      "name": "wozdev",
-      "source": "./plugins/wozdev",
-      "description": "House-style skills with bundled checkers for Markdown (rumdl) and PowerShell (PSScriptAnalyzer plus custom rules), a prompt optimizer that measures before/after token cost, and a sub-agent orchestrator that writes checked, batched execution plans, and a build doc writer that turns rough notes into agent-actionable build documents, and a spec writer that turns notes into a paired PRD and technical spec, and a toolset switcher that enables the Home Assistant, TypeScript, Python, or YAML toolset for a project",
-      "category": "development"
-    },
-    {
       "name": "deep-wiki",
       "source": "./plugins/deep-wiki",
-      "description": "AI-powered wiki generator for code repositories: Mermaid-rich, source-cited documentation, a dark-mode VitePress site, onboarding guides, deep research, AGENTS.md and llms.txt (fork of microsoft/skills deep-wiki)",
+      "description": "AI-powered wiki generator for code repositories: Mermaid-rich, source-cited documentation, a dark-mode VitePress site, onboarding guides, deep research, a risk and technical-debt report, AGENTS.md and llms.txt (fork of microsoft/skills deep-wiki)",
       "category": "documentation"
     },
     {
@@ -30,16 +24,22 @@
       "category": "toolset"
     },
     {
+      "name": "python-toolset",
+      "source": "./plugins/python-toolset",
+      "description": "Python toolset: the Pyright LSP for type checking and code intelligence in .py and .pyi files, with a session-start check that the server is installed",
+      "category": "toolset"
+    },
+    {
       "name": "typescript-toolset",
       "source": "./plugins/typescript-toolset",
       "description": "TypeScript toolset: the language server built into TypeScript 7 (tsc --lsp --stdio) for diagnostics and code intelligence in .ts, .tsx, .js, and .jsx files, with a session-start check that TypeScript is installed",
       "category": "toolset"
     },
     {
-      "name": "python-toolset",
-      "source": "./plugins/python-toolset",
-      "description": "Python toolset: the Pyright LSP for type checking and code intelligence in .py and .pyi files, with a session-start check that the server is installed",
-      "category": "toolset"
+      "name": "wozdev",
+      "source": "./plugins/wozdev",
+      "description": "House-style skills with bundled checkers for Markdown (rumdl) and PowerShell (PSScriptAnalyzer plus custom rules); a prompt optimizer that measures before/after token cost; a sub-agent orchestrator that writes checked, batched execution plans; writers for agent-actionable build docs and paired PRD and technical specs; an autoresearch loop that improves a measured metric through noise-aware, git-backed experiments; and a per-project toolset (LSP) switcher",
+      "category": "development"
     },
     {
       "name": "yaml-toolset",

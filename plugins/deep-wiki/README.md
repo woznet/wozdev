@@ -1,6 +1,6 @@
 # Deep Wiki
 
-A Claude Code plugin that generates structured, Mermaid-rich, source-cited documentation for any code repository. It produces a dark-only VitePress site, audience-tailored onboarding guides, deep research reports, `AGENTS.md` files, and `llms.txt`.
+A Claude Code plugin that generates structured, Mermaid-rich, source-cited documentation for any code repository. It produces a dark-only VitePress site, audience-tailored onboarding guides, deep research reports, a risk and technical-debt report, `AGENTS.md` files, and `llms.txt`.
 
 This is a fork of [deep-wiki from microsoft/skills](https://github.com/microsoft/skills/tree/main/.github/plugins/deep-wiki) (MIT). See [Changes in This Fork](#changes-in-this-fork).
 
@@ -55,7 +55,7 @@ Pick one of the two pipelines:
 
 Neither pipeline creates a deploy workflow. Add a focus area (a subsystem or folder) to narrow either one (`/deep-wiki:generate src/api`). With `generate`, only that part of the catalogue and its pages are written, at the wiki's recorded depth, and nothing is deleted. With `crisp`, a focus works on a fresh repository only; on an existing wiki it stops and points to `generate <focus>` or `page`.
 
-Running `generate` on an existing wiki asks whether to regenerate, fill in what is missing, or stop; see [Write Modes](#write-modes). `/deep-wiki:catalogue` followed by `/deep-wiki:generate` with "fill missing" keeps the catalogue you reviewed. Running `crisp` on an existing wiki asks before replacing it: it lists the old section pages, the catalogue, the landing page, and the other onboarding guides for deletion, and keeps `research/` and `changelog.md`. To move a crisp wiki to full depth, run `generate` and choose regenerate.
+Running `generate` on an existing wiki asks whether to regenerate, fill in what is missing, or stop; see [Write Modes](#write-modes). `/deep-wiki:catalogue` followed by `/deep-wiki:generate` with "fill missing" keeps the catalogue you reviewed. Running `crisp` on an existing wiki asks before replacing it: it lists the old section pages, the catalogue, the landing page, and the other onboarding guides for deletion, and keeps `research/`, `changelog.md`, and `concerns.md`. To move a crisp wiki to full depth, run `generate` and choose regenerate.
 
 ### 3. Preview the Site
 
@@ -81,9 +81,10 @@ Commit `wiki/` and any generated root files (`llms.txt`, `AGENTS.md`, `CLAUDE.md
 | Write or redo one page | `/deep-wiki:page caching src/cache/` |
 | Get onboarding for one audience | `/deep-wiki:onboard staff` |
 | Produce release notes | `/deep-wiki:changelog --since 2026-10-01 --write` |
+| Assess risks, technical debt, and fragile code | `/deep-wiki:concerns --write` |
 | Give coding agents instructions | `/deep-wiki:agents-md` and `/deep-wiki:llms` |
 
-Plain requests work too: "what changed this month?" triggers the changelog skill.
+Plain requests work too: "what changed this month?" triggers the changelog skill, and "where is the technical debt in this repo?" triggers the concerns skill.
 
 ## Commands
 
@@ -97,6 +98,7 @@ Plain requests work too: "what changed this month?" triggers the changelog skill
 | `/deep-wiki:research <topic> [--write]` | Five-iteration, evidence-first investigation; `--write` saves it to `wiki/research/` |
 | `/deep-wiki:ask <question>` | Q&A grounded in source files |
 | `/deep-wiki:changelog [range \| --since date] [--write]` | Categorized changelog from git history; `--write` saves `wiki/changelog.md` |
+| `/deep-wiki:concerns [focus] [--write]` | Evidence-cited risks, technical debt, security and performance concerns, fragile high-churn areas, and test gaps; `--write` saves `wiki/concerns.md` |
 | `/deep-wiki:build [--no-build]` | Scaffold the VitePress site, generate the index pages, run the site checks, then build |
 | `/deep-wiki:deploy` | GitHub Pages workflow (`.github/workflows/deploy-wiki.yml`) and base path, for repositories on github.com |
 | `/deep-wiki:agents-md [folder ...]` | `AGENTS.md` + `CLAUDE.md` for the root, `wiki/`, and package roots, where missing |
@@ -115,7 +117,8 @@ Naming a target (`page <topic>`, `onboard <guide>`, `catalogue`) is a request to
 | `wiki-researcher` | Multi-iteration deep research |
 | `wiki-qa` | Grounded Q&A, scaled to the question |
 | `wiki-changelog` | Git-history changelog |
-| `wiki-vitepress` | Site scaffold from `templates/` (config, theme, CSS, logo) and the five bundled scripts |
+| `wiki-concerns` | Risk and code-health report |
+| `wiki-vitepress` | Site scaffold from `templates/` (config, theme, CSS, logo) and the six bundled scripts |
 | `wiki-deploy` | GitHub Pages workflow and base path |
 | `wiki-agents-md` | `AGENTS.md` / `CLAUDE.md` generation |
 | `wiki-llms-txt` | Input for the llms generator and its quality rules |
@@ -143,12 +146,13 @@ wiki/
 ├── onboarding/            # Guides, plus a generated index.md hub
 ├── NN-section/*.md        # Pages, plus a generated index.md per catalogue section
 ├── changelog.md           # Optional (--write)
+├── concerns.md            # Optional (/deep-wiki:concerns --write)
 ├── research/*.md          # Optional (--write)
 ├── llms.txt, llms-full.txt
 ├── public/                # logo.svg, llms copies (served at the site root; only when the wiki has a site)
 ├── AGENTS.md, CLAUDE.md
 ├── package.json
-├── scripts/               # init-wiki, check-wiki, gen-section-indexes, gen-llms, lib (.mjs)
+├── scripts/               # init-wiki, check-wiki, gen-section-indexes, gen-llms, scan-repo, lib (.mjs)
 └── .vitepress/            # config.mts, theme/
 llms.txt                   # Root discovery copy (links into wiki/)
 ```
@@ -174,7 +178,7 @@ Generated files outside page content carry `<!-- generated by deep-wiki -->` on 
 
 ## Scripts
 
-`wiki/scripts/` holds five zero-dependency Node scripts. They need no `npm install`. Run them from the repository root:
+`wiki/scripts/` holds six zero-dependency Node scripts. They need no `npm install`. Run them from the repository root:
 
 ```bash
 node wiki/scripts/check-wiki.mjs wiki                 # check everything; exit 1 on errors, 2 on a bad command
@@ -183,9 +187,10 @@ node wiki/scripts/check-wiki.mjs wiki --report        # Section | Pages | Diagra
 node wiki/scripts/gen-section-indexes.mjs wiki        # section index.md files and the onboarding hub
 node wiki/scripts/gen-llms.mjs wiki                   # llms files; reads wiki/.deep-wiki-llms.json when it exists
 node wiki/scripts/init-wiki.mjs wiki --base my-repo   # change the base path (the script adds the slashes; "root" means /)
+node wiki/scripts/scan-repo.mjs --repo .              # read-only discovery summary of the source repository (add --json)
 ```
 
-`init-wiki.mjs` also creates the scaffold: the pipelines run it from the plugin's `templates/scripts/` folder, where it copies the templates and fills their placeholders. `lib.mjs` is shared code. The same scripts are available as `npm --prefix wiki run check`, `run indexes`, and `run llms`; `npm --prefix wiki run build` runs the site-affecting checks (`--site`) and then `vitepress build`.
+`init-wiki.mjs` also creates the scaffold: the pipelines run it from the plugin's `templates/scripts/` folder, where it copies the templates and fills their placeholders. `scan-repo.mjs` prints a summary of the source repository (tree, manifests, entry points, languages and largest files, tooling, tests, to-do comments, recent commits and 90-day churn, CI, container, and security config) for the architect, crisp, and the concerns report; it writes nothing. `lib.mjs` is shared code. The same scripts are available as `npm --prefix wiki run check`, `run indexes`, and `run llms`; `npm --prefix wiki run build` runs the site-affecting checks (`--site`) and then `vitepress build`.
 
 The checker reads the depth (full or crisp) from `wiki/.deep-wiki.json`, and the repository URL and branch from `wiki/.vitepress/config.mts` when the wiki has a site, otherwise from that state file. A page with `depth: crisp` in its frontmatter is held to the crisp minimums. It verifies citations against the repository that contains `wiki/`; pass `--repo <path>` if the source is elsewhere, or `--no-source` when it is not on disk.
 
@@ -231,6 +236,11 @@ Added in 2.2.0, from reviews of a generated wiki and of the plugin itself:
 - **Crisp** no longer creates a deploy workflow.
 - **Renamed**: `/deep-wiki:agents` is now `/deep-wiki:agents-md`.
 - **Removed**: the Azure DevOps wiki export (`/deep-wiki:ado`, `wiki-ado-convert`). Azure DevOps remotes are still supported for citation links.
+
+Added in 2.3.0:
+
+- **Repository scan**: `scan-repo.mjs`, a zero-dependency Node port of the `scan.py` from the MIT-licensed `acquire-codebase-knowledge` skill, with its bugs fixed. It lists files with `git ls-files` so ignored files are skipped, and keeps repository-relative paths when it scans a focus folder. It expands real globs, finds Dependabot under `.github/`, counts to-do comments only in code comments (not data files or strings), and counts test files separately. It skips `bin/` only beside `obj/`, knows PowerShell modules and Pester, and prints environment variable names without their values. The architect and crisp start from it.
+- **Concerns report**: `/deep-wiki:concerns [focus] [--write]` and the `wiki-concerns` skill turn the scan and a read of the code into cited tables of top risks, technical debt, security, performance and scaling, fragile high-churn areas, and test gaps. `--write` saves a marked `wiki/concerns.md`, which the sidebar lists under "More" and, on sites scaffolded by 2.3.0 or later, the top navigation; the staff engineer and executive guides link to it when it exists.
 
 ## License
 

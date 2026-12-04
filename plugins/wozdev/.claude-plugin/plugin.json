@@ -1,7 +1,7 @@
 {
   "name": "wozdev",
-  "version": "0.1.16",
-  "description": "AI development toolkit - house-style skills with bundled checkers for Markdown (rumdl) and PowerShell (PSScriptAnalyzer plus custom rules), a prompt optimizer with a size and wording meter, and a sub-agent orchestrator that plans batched, dependency-ordered work with a plan checker, and a build doc writer that turns rough notes into agent-actionable build documents, and a spec writer that turns notes into a paired PRD and technical spec, and a toolset switcher that enables the Home Assistant, TypeScript, Python, or YAML toolset for a project, with agents and hooks to come",
+  "version": "0.1.17",
+  "description": "AI development toolkit: house-style skills with bundled checkers for Markdown (rumdl) and PowerShell (PSScriptAnalyzer plus custom rules); a prompt optimizer with a size and wording meter; a sub-agent orchestrator that writes checked, batched execution plans; writers for agent-actionable build docs and paired PRD and technical specs; an autoresearch loop that improves a measured metric through noise-aware, git-backed experiments; and a per-project toolset (LSP) switcher",
   "author": {
     "name": "Woz",
     "url": "https://github.com/woznet"
@@ -9,5 +9,5 @@
   "homepage": "https://github.com/woznet/wozdev",
   "repository": "https://github.com/woznet/wozdev",
   "license": "MIT",
-  "keywords": ["markdown", "rumdl", "powershell", "psscriptanalyzer", "style-guide", "linting", "prompt-engineering", "prompt-optimization", "tokens", "orchestration", "subagents", "planning", "build-doc", "prd", "spec", "specification", "toolkit", "toolset", "lsp"]
+  "keywords": ["markdown", "rumdl", "powershell", "psscriptanalyzer", "style-guide", "linting", "prompt-engineering", "prompt-optimization", "tokens", "orchestration", "subagents", "planning", "build-doc", "prd", "spec", "specification", "autoresearch", "optimization", "benchmarking", "experiments", "toolset", "lsp", "toolkit"]
 }
