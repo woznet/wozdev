@@ -1,0 +1,13 @@
+{
+  "name": "yaml-toolset",
+  "version": "1.0.0",
+  "description": "YAML language server (yaml-language-server) for syntax and schema diagnostics in .yaml and .yml files, such as Home Assistant config",
+  "author": {
+    "name": "Woz",
+    "url": "https://github.com/woznet"
+  },
+  "homepage": "https://github.com/woznet/wozdev/tree/main/plugins/yaml-toolset",
+  "repository": "https://github.com/woznet/wozdev",
+  "license": "MIT",
+  "keywords": ["lsp", "toolset", "yaml"]
+}

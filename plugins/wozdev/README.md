@@ -16,8 +16,9 @@ Each skill loads automatically when Claude works on the kind of file or task it 
 | `orchestrate-subagents` | Planning or running a large task as batches of sub-agent work; writes `docs/woz-docs/spec-dev/<slug>/PLAN.md` (and `EXECUTE.md` in plan-only mode) | `scripts/Test-OrchestrationPlan.ps1` or `scripts/test-orchestration-plan.sh` (sections, batch fields, dependency cycles, write-key conflicts) |
 | `write-build-doc` | Turning rough notes, requirements, or implementation options into a build doc for a coding agent; writes `docs/woz-docs/spec-dev/<slug>/BUILD.md` | `rumdl check --no-cache` (via `writing-markdown`) |
 | `write-spec` | Turning rough notes or a feature or skill idea into a PRD and technical spec, asking only blocking questions; writes `docs/woz-docs/spec-dev/<slug>/PRD.md` and `SPEC.md` | `rumdl check --no-cache` (via `writing-markdown`) |
+| `toolset` | Enabling or disabling the Home Assistant, TypeScript, Python, or YAML toolset for a project (`/wozdev:toolset python yaml`); writes the project's `.claude/settings.json` and installs missing language servers | `scripts/Enable-ClaudeToolset.ps1` reports each toolset's plugins and language-server status |
 
-Inside Claude Code the skills are namespaced as `wozdev:writing-markdown`, `wozdev:writing-powershell`, `wozdev:optimize-prompt`, `wozdev:orchestrate-subagents`, `wozdev:write-build-doc`, and `wozdev:write-spec`.
+Inside Claude Code the skills are namespaced as `wozdev:writing-markdown`, `wozdev:writing-powershell`, `wozdev:optimize-prompt`, `wozdev:orchestrate-subagents`, `wozdev:write-build-doc`, `wozdev:write-spec`, and `wozdev:toolset`.
 
 ## Installation
 
@@ -41,6 +42,7 @@ claude --plugin-dir wozdev/plugins/wozdev
 - **PowerShell 7 (`pwsh`)** and the **PSScriptAnalyzer** module for the PowerShell checker. The skill's `references/installing-powershell.md` covers bootstrapping both, plus Pester.
 - **PowerShell 7 (`pwsh`), Windows PowerShell 5.1, or bash with GNU grep and awk** for the prompt meter. It needs no modules; the bash version covers hosts without PowerShell.
 - **PowerShell 7 (`pwsh`), Windows PowerShell 5.1, or bash with awk** for the plan checker. It needs no modules.
+- **PowerShell 7 (`pwsh`) or Windows PowerShell 5.1, the `claude` CLI, and npm** for the toolset switcher. npm is needed only to install missing language servers.
 
 ## Usage
 
