@@ -1,0 +1,17 @@
+{
+  "name": "typescript-toolset",
+  "version": "1.0.0",
+  "description": "TypeScript and JavaScript language server: the one built into TypeScript 7 (tsc --lsp --stdio), for diagnostics and code intelligence",
+  "author": {
+    "name": "Woz",
+    "url": "https://github.com/woznet"
+  },
+  "homepage": "https://github.com/woznet/wozdev/tree/main/plugins/typescript-toolset",
+  "repository": "https://github.com/woznet/wozdev",
+  "license": "MIT",
+  "keywords": [
+    "lsp",
+    "toolset",
+    "typescript"
+  ]
+}

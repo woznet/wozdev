@@ -13,6 +13,19 @@ Woz's Claude Code plugin marketplace. Add it once, then install whichever plugin
 
 <!-- rumdl-enable MD033 -->
 
+### Toolset Plugins
+
+Smaller plugins you switch on per project, one per language. None of them needs the `wozdev` plugin.
+
+| Toolset        | Plugins                                                      | What it adds                                                                                                                                    |
+| -------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home Assistant | `home-assistant-skills` + `yaml-toolset`                     | Home Assistant best-practice skills (re-listed from [homeassistant-ai/skills](https://github.com/homeassistant-ai/skills)) and YAML diagnostics |
+| TypeScript     | [`typescript-toolset`](plugins/typescript-toolset/README.md) | The language server built into TypeScript 7 (`tsc --lsp`)                                                                                       |
+| Python         | [`python-toolset`](plugins/python-toolset/README.md)         | The Pyright language server                                                                                                                     |
+| YAML           | [`yaml-toolset`](plugins/yaml-toolset/README.md)             | `yaml-language-server` diagnostics for `.yaml` and `.yml`                                                                                       |
+
+Each language-server plugin checks at session start that its server is on `PATH` and shows the install command when it is not.
+
 ## Installation
 
 In Claude Code, add this repository as a plugin marketplace:
@@ -29,6 +42,36 @@ Then install one or both plugins:
 ```
 
 Running `/plugin` with no arguments also lists the marketplace's plugins so you can pick from them.
+
+## Toolsets
+
+Turn toolsets on per project, so a project gets only the ones it uses. Each method writes the project's `.claude/settings.json`; commit it, and anyone who clones the project is offered the same plugins.
+
+**With the wozdev plugin installed**, from the project:
+
+```text
+/wozdev:toolset python yaml
+```
+
+**With only the marketplace added**, run the bundled script from the marketplace clone Claude Code keeps (PowerShell 7 or 5.1). It also installs missing language servers with npm and turns off older plugins that would start a second server for the same language:
+
+```powershell
+& "$HOME\.claude\plugins\marketplaces\wozdev\plugins\wozdev\skills\toolset\scripts\Enable-ClaudeToolset.ps1" -Toolset HomeAssistant, TypeScript
+```
+
+Add `-Disable` to turn toolsets off, `-SkipInstall` to skip npm, or `-WhatIf` to preview.
+
+**With no script**, declare the marketplace in the project, then install the plugins at project scope. If your user settings already list the marketplace by another source (such as `https://github.com/woznet/wozdev.git`), use that same source in every line, or Claude Code refuses the declaration:
+
+```bash
+claude plugin marketplace add woznet/wozdev --scope project
+claude plugin install home-assistant-skills --marketplace woznet/wozdev --scope project
+claude plugin install yaml-toolset --marketplace woznet/wozdev --scope project
+claude plugin install typescript-toolset --marketplace woznet/wozdev --scope project
+claude plugin install python-toolset --marketplace woznet/wozdev --scope project
+```
+
+Home Assistant is the two lines after the marketplace line together. Run `/reload-plugins` or restart Claude Code afterward so the language servers start.
 
 To try a plugin without installing it, clone the repository and point Claude Code at the plugin's folder:
 
@@ -57,9 +100,14 @@ Use `deep-wiki@wozdev` in place of `wozdev@wozdev` to update deep-wiki.
 .claude-plugin/marketplace.json   # Marketplace catalogue: one entry per plugin
 plugins/
 ├── wozdev/                       # .claude-plugin/plugin.json, skills/
-└── deep-wiki/                    # .claude-plugin/plugin.json, agents/, commands/, skills/
+├── deep-wiki/                    # .claude-plugin/plugin.json, agents/, commands/, skills/
+├── typescript-toolset/           # .claude-plugin/plugin.json, .lsp.json, hooks/
+├── python-toolset/               # .claude-plugin/plugin.json, .lsp.json, hooks/
+└── yaml-toolset/                 # .claude-plugin/plugin.json, .lsp.json, hooks/
 .github/                          # Version-bump, sort, and description-length checks (CI, pre-commit hook)
 ```
+
+`home-assistant-skills` has no folder here: its marketplace entry points at the upstream GitHub repository, pinned to a commit `sha` (CI rejects unpinned external plugins). To pick up upstream changes, move the `sha` to a newer commit.
 
 To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.json`, then add an entry with `"source": "./plugins/<name>"` to `.claude-plugin/marketplace.json`.
 

@@ -1,0 +1,13 @@
+{
+  "name": "python-toolset",
+  "version": "1.0.0",
+  "description": "Python language server (Pyright) for type checking and code intelligence",
+  "author": {
+    "name": "Woz",
+    "url": "https://github.com/woznet"
+  },
+  "homepage": "https://github.com/woznet/wozdev/tree/main/plugins/python-toolset",
+  "repository": "https://github.com/woznet/wozdev",
+  "license": "MIT",
+  "keywords": ["lsp", "toolset", "python"]
+}
