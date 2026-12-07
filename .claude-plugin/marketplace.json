@@ -39,7 +39,7 @@
     {
       "name": "wozdev",
       "source": "./plugins/wozdev",
-      "description": "House-style skills with bundled checkers for Markdown (rumdl) and PowerShell (PSScriptAnalyzer plus custom rules); a prompt optimizer that measures before/after token cost; a sub-agent orchestrator that writes checked, batched execution plans; writers for agent-actionable build docs and paired PRD and technical specs; an autoresearch loop that improves a measured metric through noise-aware, git-backed experiments; and a per-project toolset (LSP) switcher",
+      "description": "House-style skills with bundled checkers for Markdown (rumdl), PowerShell (PSScriptAnalyzer and custom rules), and shell (shfmt); a prompt optimizer that measures before/after token cost; a sub-agent orchestrator that writes checked, batched execution plans; writers for agent-actionable build docs and paired PRD and technical specs; an autoresearch loop that improves a measured metric through noise-aware, git-backed experiments; and a per-project toolset (LSP) switcher",
       "category": "development"
     },
     {
