@@ -8,7 +8,7 @@ Woz's Claude Code plugin marketplace. Add it once, then install whichever plugin
 
 |                                                                                                                                        | Plugin                                     | What it does                                                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| <img src="plugins/wozdev/.claude-plugin/icon.png" alt="wozdev icon: a prompt chevron fanning out to three sub-agent nodes" width="48"> | [`wozdev`](plugins/wozdev/README.md)       | House-style skills with bundled checkers for Markdown and PowerShell, a prompt optimizer, a sub-agent orchestrator, a build doc writer, a PRD and spec writer, and an autoresearch experiment loop |
+| <img src="plugins/wozdev/.claude-plugin/icon.png" alt="wozdev icon: a prompt chevron fanning out to three sub-agent nodes" width="48"> | [`wozdev`](plugins/wozdev/README.md)       | House-style skills with bundled checkers for Markdown and PowerShell, a prompt optimizer, a sub-agent orchestrator, a build doc writer, a PRD and spec writer, an autoresearch experiment loop, and a per-project toolset switcher |
 | <img src="plugins/deep-wiki/.claude-plugin/icon.png" alt="deep-wiki icon: a wiki page with a diagram and text lines" width="48">       | [`deep-wiki`](plugins/deep-wiki/README.md) | Generates Mermaid-rich, source-cited wikis for code repositories: a dark-mode VitePress site, onboarding guides, deep research, a risk and technical-debt report, `AGENTS.md`, and `llms.txt` (fork of microsoft/skills deep-wiki) |
 
 <!-- rumdl-enable MD033 -->
@@ -19,12 +19,12 @@ Smaller plugins you switch on per project, one per language. None of them needs 
 
 | Toolset        | Plugins                                                      | What it adds                                                                                                                                    |
 | -------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Home Assistant | `home-assistant-skills` + `yaml-toolset`                     | Home Assistant best-practice skills (re-listed from [homeassistant-ai/skills](https://github.com/homeassistant-ai/skills)) and YAML diagnostics |
+| Home Assistant | `home-assistant-skills` + [`yaml-toolset`](plugins/yaml-toolset/README.md) | Home Assistant best-practice skills (re-listed from [homeassistant-ai/skills](https://github.com/homeassistant-ai/skills)) and YAML diagnostics |
 | TypeScript     | [`typescript-toolset`](plugins/typescript-toolset/README.md) | The language server built into TypeScript 7 (`tsc --lsp`)                                                                                       |
 | Python         | [`python-toolset`](plugins/python-toolset/README.md)         | The Pyright language server                                                                                                                     |
 | YAML           | [`yaml-toolset`](plugins/yaml-toolset/README.md)             | `yaml-language-server` diagnostics for `.yaml` and `.yml`                                                                                       |
 
-Each language-server plugin checks at session start that its server is on `PATH` and shows the install command when it is not.
+Each language-server plugin checks at session start that its server is on `PATH` (and, for TypeScript, that it is version 7 or later) and shows the install command when it is not. Each has its own README covering prerequisites, installation, and updating; `home-assistant-skills` is documented [upstream](https://github.com/homeassistant-ai/skills).
 
 ## Installation
 
@@ -34,14 +34,14 @@ In Claude Code, add this repository as a plugin marketplace:
 /plugin marketplace add woznet/wozdev
 ```
 
-Then install one or both plugins:
+Then install the main plugins you want, at user scope:
 
 ```text
 /plugin install wozdev@wozdev
 /plugin install deep-wiki@wozdev
 ```
 
-Running `/plugin` with no arguments also lists the marketplace's plugins so you can pick from them.
+Running `/plugin` with no arguments also lists the marketplace's plugins so you can pick from them. Toolset plugins are best turned on per project instead; see [Toolsets](#toolsets).
 
 ## Toolsets
 
@@ -92,7 +92,7 @@ claude plugin marketplace update wozdev
 claude plugin update wozdev@wozdev
 ```
 
-Use `deep-wiki@wozdev` in place of `wozdev@wozdev` to update deep-wiki.
+Use another plugin's name in place of `wozdev@wozdev` (such as `deep-wiki@wozdev` or `python-toolset@wozdev`) to update it. Updating a toolset plugin does not update its language server; reinstall that with npm (see the plugin's README).
 
 ## Repository Layout
 
