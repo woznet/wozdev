@@ -8,7 +8,7 @@
 | `shfmt -w -i 4 -ci -bn file.sh`          | Rewrite the file in place.                                         |
 | `shfmt -l -i 4 -ci -bn .`                | List files under `.` that need formatting (exit 0 regardless).     |
 | `shfmt -f .`                             | List the shell files shfmt would process under `.`.                |
-| `shfmt -ln posix -d file.sh`             | Parse as POSIX sh; bashisms become errors.                         |
+| `shfmt -ln posix -d file.sh`             | Parse as POSIX sh; bash-only syntax errors (not a full portability check). |
 | `shfmt --version`                        | Print the version.                                                 |
 
 Given a directory, shfmt walks it and picks files by `.sh`/`.bash` extension or a shell shebang, skipping hidden folders such as `.git`.
@@ -41,7 +41,7 @@ switch_case_indent = true
 binary_next_line = true
 ```
 
-Other keys: `space_redirects`, `keep_padding`, `function_next_line`, `simplify`, `shell_variant` (`bash`, `posix`, ...). Any formatting flag on the command line makes shfmt ignore EditorConfig entirely, so use either flags or the file, not a mix. Inside a project with its own `.editorconfig` shfmt keys, run plain `shfmt -d` / `shfmt -w` and follow the project.
+Other keys: `space_redirects`, `keep_padding`, `function_next_line`, `simplify`, `shell_variant` (`bash`, `posix`, ...). Any parser or printer flag on the command line (including `-ln`) makes shfmt ignore EditorConfig entirely, so use either flags or the file, not a mix. Inside a project with its own `.editorconfig` shfmt keys, run plain `shfmt -d` / `shfmt -w` and follow the project.
 
 ## Exit Codes
 

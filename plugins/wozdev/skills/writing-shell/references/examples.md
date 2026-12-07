@@ -31,12 +31,12 @@ get_version() {
 }
 ```
 
-Good - `$(...)` nests cleanly, and declaring before assigning keeps `git`'s exit status visible to `set -e`:
+Good - `$(...)` nests cleanly, declaring before assigning keeps `git`'s exit status visible, and an explicit `|| return` propagates it even when the function itself runs inside `$(...)`, where bash turns `set -e` off:
 
 ```bash
 get_version() {
     local version
-    version="$(git describe --tags)"
+    version="$(git describe --tags)" || return
     printf '%s\n' "$version"
 }
 ```

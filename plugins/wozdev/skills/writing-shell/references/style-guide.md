@@ -118,4 +118,4 @@ When the script must run under `/bin/sh` (dash, BusyBox ash):
 | `set -o pipefail`          | check each stage, or avoid pipelines whose failure matters |
 | `read -a`, `mapfile`       | `while IFS= read -r line` loop                          |
 
-Check portability with `shfmt -ln posix -d script.sh`; any bashism becomes a parse error. When ShellCheck is available, it also flags POSIX issues for `#!/bin/sh` scripts.
+`shfmt -ln posix -d script.sh` is a syntax check: bash-only syntax becomes a parse error, but non-POSIX commands and builtin options (`local -a`, `source`, `printf %q`, `echo -e`) still parse. Review against the table above, run `shellcheck -s sh` when it is available, and run the script under the target shell (`dash`, `busybox sh`) when you can.

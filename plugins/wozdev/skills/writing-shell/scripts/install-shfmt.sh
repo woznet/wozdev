@@ -73,7 +73,8 @@ release_json="$(fetch "$api/releases/tags/$version")"
 expected="$(printf '%s\n' "$release_json" | tr ',' '\n' \
     | awk -v name="\"$asset\"" '
         $0 ~ "\"name\": *" name { found = 1 }
-        found && /"digest":/ { gsub(/.*sha256:|".*/, ""); print tolower($0); exit }')"
+        found && !done && /"digest":/ { gsub(/.*sha256:|".*/, ""); print tolower($0); done = 1 }')"
+# awk reads to the end instead of exiting early, so the pipeline never sees SIGPIPE under pipefail.
 if [[ -z "$expected" ]]; then
     echo "error: no SHA-256 digest found for $asset in release $version" >&2
     exit 1

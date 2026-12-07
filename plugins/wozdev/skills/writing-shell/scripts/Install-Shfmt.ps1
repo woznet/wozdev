@@ -83,10 +83,20 @@ try {
     }
     $Version = $Release.tag_name
 
-    # Prefer a native arm64 build on ARM64 Windows; fall back to amd64, which runs under emulation.
+    # Prefer a native arm64 build on ARM64 Windows. Windows 11 (build 22000+) on ARM64 emulates
+    # amd64; Windows 10 on ARM64 emulates only x86, so fall back to the 386 build there.
     $Architectures = @('amd64')
-    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
-        $Architectures = @('arm64', 'amd64')
+    $NativeArchitecture = $env:PROCESSOR_ARCHITEW6432
+    if (-not $NativeArchitecture) {
+        $NativeArchitecture = $env:PROCESSOR_ARCHITECTURE
+    }
+    if ($NativeArchitecture -eq 'ARM64') {
+        if ([Environment]::OSVersion.Version.Build -ge 22000) {
+            $Architectures = @('arm64', 'amd64')
+        }
+        else {
+            $Architectures = @('arm64', '386')
+        }
     }
     $Asset = $null
     foreach ($Architecture in $Architectures) {
@@ -97,7 +107,7 @@ try {
         }
     }
     if (-not $Asset) {
-        throw ('Release {0} has no 64-bit Windows shfmt binary.' -f $Version)
+        throw ('Release {0} has no shfmt binary for this Windows architecture ({1}).' -f $Version, ($Architectures -join ' or '))
     }
     if ($Asset.digest -notmatch '^sha256:(?<Hash>[0-9a-fA-F]{64})$') {
         throw ('Release {0} lists no SHA-256 digest for {1}.' -f $Version, $Asset.name)
@@ -110,19 +120,21 @@ try {
     Write-Verbose -Message ('Downloading {0}' -f $Asset.browser_download_url)
     Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $DownloadPath -UseBasicParsing -ErrorAction Stop
 
-    $ActualHash = (Get-FileHash -Path $DownloadPath -Algorithm SHA256 -ErrorAction Stop).Hash
+    $ActualHash = (Get-FileHash -LiteralPath $DownloadPath -Algorithm SHA256 -ErrorAction Stop).Hash
     if ($ActualHash -ne $ExpectedHash) {
         throw ('SHA-256 mismatch for {0} (expected {1}, got {2})' -f $Asset.name, $ExpectedHash, $ActualHash)
     }
 
     $ExePath = Join-Path -Path $InstallDirectory -ChildPath 'shfmt.exe'
-    if ($PSCmdlet.ShouldProcess(
+    if (-not $PSCmdlet.ShouldProcess(
             ('Install shfmt {0} to "{1}"' -f $Version, $ExePath),
             ('Install shfmt {0} to "{1}"?' -f $Version, $ExePath),
             'Install shfmt')) {
-        $null = New-Item -Path $InstallDirectory -ItemType Directory -Force -ErrorAction Stop
-        Copy-Item -Path $DownloadPath -Destination $ExePath -Force -ErrorAction Stop
+        # Skipped by -WhatIf or declined: change no PATH and report nothing; finally still cleans up.
+        return
     }
+    $null = New-Item -Path $InstallDirectory -ItemType Directory -Force -ErrorAction Stop
+    Copy-Item -LiteralPath $DownloadPath -Destination $ExePath -Force -ErrorAction Stop
 
     $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $UserPathEntries = @($UserPath -split ';' | Where-Object { $_ })
@@ -138,7 +150,7 @@ try {
         $env:Path = '{0};{1}' -f $env:Path.TrimEnd(';'), $InstallDirectory
     }
 
-    if (Test-Path -Path $ExePath) {
+    if (Test-Path -LiteralPath $ExePath) {
         [pscustomobject]@{
             Version   = (& $ExePath --version)
             Path      = $ExePath
@@ -151,5 +163,5 @@ catch {
 }
 finally {
     $ProgressPreference = $PreviousProgress
-    Remove-Item -Path $WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
 }

@@ -63,10 +63,13 @@ require() {
 
 process_file() {
     local file="$1"
-    local name
-    name="$(basename "$file")"
+    # Parameter expansion, not basename: a name like -input.txt is not parsed as an option.
+    local name="${file##*/}"
+    local dest="$output_dir/$name"
+    # Never overwrite: an existing file, or an earlier input with the same name, is an error.
+    [[ ! -e "$dest" ]] || die "refusing to overwrite existing file: $dest"
     log "processing $file"
-    run cp -- "$file" "$output_dir/$name"
+    run cp -- "$file" "$dest"
 }
 
 main() {
@@ -100,7 +103,7 @@ main() {
         usage >&2
         exit 2
     }
-    require cp basename
+    require cp
     [[ -d "$output_dir" ]] || die "output directory not found: $output_dir"
 
     work_dir="$(mktemp -d)"
