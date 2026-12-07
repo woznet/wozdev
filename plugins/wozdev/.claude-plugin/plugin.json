@@ -1,7 +1,7 @@
 {
   "name": "wozdev",
   "version": "0.1.18",
-  "description": "AI development toolkit: house-style skills with bundled checkers for Markdown (rumdl), PowerShell (PSScriptAnalyzer plus custom rules), and shell (shfmt, plus ShellCheck when present); a prompt optimizer with a size and wording meter; a sub-agent orchestrator that writes checked, batched execution plans; writers for agent-actionable build docs and paired PRD and technical specs; an autoresearch loop that improves a measured metric through noise-aware, git-backed experiments; and a per-project toolset (LSP) switcher",
+  "description": "AI development toolkit: house-style skills with bundled checkers for Markdown (rumdl), PowerShell (PSScriptAnalyzer and custom rules), and shell (shfmt); a prompt optimizer with a size and wording meter; a sub-agent orchestrator that writes checked, batched execution plans; writers for agent-actionable build docs and paired PRD and technical specs; an autoresearch loop that improves a measured metric through noise-aware, git-backed experiments; and a per-project toolset (LSP) switcher",
   "author": {
     "name": "Woz",
     "url": "https://github.com/woznet"
