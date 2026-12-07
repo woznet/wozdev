@@ -12,6 +12,7 @@ Each skill loads automatically when Claude works on the kind of file or task it 
 | -------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `writing-markdown`   | Writing or fixing READMEs, docs, changelogs, or any `.md` / `.markdown` file                                    | `rumdl check --no-cache --fix`                                                      |
 | `writing-powershell` | Any PowerShell work - `.ps1` / `.psm1` / `.psd1` files, one-liners, Pester, Windows and M365 admin              | `scripts/Test-PowerShellStyle.ps1` (PSScriptAnalyzer plus custom `Measure-*` rules) |
+| `writing-shell`      | Any bash or POSIX sh work - `.sh` / `.bash` files, shebang scripts, install scripts, CI and Docker shell steps   | `shfmt -d -i 4 -ci -bn`, plus `shellcheck -x` when installed                         |
 | `optimize-prompt`    | Writing, tightening, or restructuring prompts - system prompts, agent briefs, `SKILL.md`, `CLAUDE.md`, templates | `scripts/Measure-Prompt.ps1` or `scripts/measure-prompt.sh` (estimated tokens before/after, filler and emphasis) |
 | `orchestrate-subagents` | Planning or running a large task as batches of sub-agent work; writes `docs/woz-docs/spec-dev/<slug>/PLAN.md` (and `EXECUTE.md` in plan-only mode) | `scripts/Test-OrchestrationPlan.ps1` or `scripts/test-orchestration-plan.sh` (sections, batch fields, dependency cycles, write-key conflicts) |
 | `write-build-doc` | Turning rough notes, requirements, or implementation options into a build doc for a coding agent; writes `docs/woz-docs/spec-dev/<slug>/BUILD.md` | `rumdl check --no-cache` (via `writing-markdown`) |
@@ -19,7 +20,7 @@ Each skill loads automatically when Claude works on the kind of file or task it 
 | `autoresearch` | Optimizing, tuning, or hill-climbing code against a measurable metric in an autonomous loop; works on an `autoresearch/<slug>-<date>` branch and keeps state in `docs/woz-docs/autoresearch/<slug>/` | `scripts/Invoke-Experiment.ps1` or `scripts/invoke-experiment.sh` (repeated runs with a timeout; median, spread, and pass/fail as JSON) |
 | `toolset` | Enabling or disabling the Home Assistant, TypeScript, Python, or YAML toolset for a project (`/wozdev:toolset python yaml`); writes the project's `.claude/settings.json` and installs missing language servers | `scripts/Enable-ClaudeToolset.ps1` reports each toolset's plugins and language-server status |
 
-Inside Claude Code the skills are namespaced as `wozdev:writing-markdown`, `wozdev:writing-powershell`, `wozdev:optimize-prompt`, `wozdev:orchestrate-subagents`, `wozdev:write-build-doc`, `wozdev:write-spec`, `wozdev:autoresearch`, and `wozdev:toolset`.
+Inside Claude Code the skills are namespaced as `wozdev:writing-markdown`, `wozdev:writing-powershell`, `wozdev:writing-shell`, `wozdev:optimize-prompt`, `wozdev:orchestrate-subagents`, `wozdev:write-build-doc`, `wozdev:write-spec`, `wozdev:autoresearch`, and `wozdev:toolset`.
 
 ## Installation
 
@@ -40,6 +41,7 @@ claude --plugin-dir wozdev/plugins/wozdev
 ## Prerequisites
 
 - **rumdl** for the Markdown skill. If it is missing, the skill installs the GitHub release binary on 64-bit Windows or Linux with its bundled `Install-Rumdl.ps1` or `install-rumdl.sh`.
+- **shfmt** for the shell skill, plus **ShellCheck** if it is installed (optional). If shfmt is missing, the skill installs the GitHub release binary on Windows or Linux, without admin or root, with its bundled `Install-Shfmt.ps1` or `install-shfmt.sh`.
 - **PowerShell 7 (`pwsh`)** and the **PSScriptAnalyzer** module for the PowerShell checker. The skill's `references/installing-powershell.md` covers bootstrapping both, plus Pester.
 - **PowerShell 7 (`pwsh`), Windows PowerShell 5.1, or bash with GNU grep and awk** for the prompt meter. It needs no modules; the bash version covers hosts without PowerShell.
 - **PowerShell 7 (`pwsh`), Windows PowerShell 5.1, or bash with awk** for the plan checker. It needs no modules.
@@ -48,7 +50,7 @@ claude --plugin-dir wozdev/plugins/wozdev
 
 ## Usage
 
-Once installed, ask Claude to work with Markdown, PowerShell, prompts, multi-agent plans, build docs, specs, or metric-driven optimization as usual - for example "write a README for this module", "write a function that exports disabled AD users to CSV", "tighten this system prompt", "plan this migration as sub-agent batches, but don't run anything yet", "turn these notes into a build doc", "write a PRD and spec for this feature idea", or "make the parser benchmark faster - try ideas in a loop and keep only what measurably helps." The right skill loads on its own, and Claude runs its checker before handing the file back. To call a skill directly, type its name as a slash command, such as `/wozdev:optimize-prompt`.
+Once installed, ask Claude to work with Markdown, PowerShell, shell scripts, prompts, multi-agent plans, build docs, specs, or metric-driven optimization as usual - for example "write a README for this module", "write a function that exports disabled AD users to CSV", "write a bash script that rotates these logs", "tighten this system prompt", "plan this migration as sub-agent batches, but don't run anything yet", "turn these notes into a build doc", "write a PRD and spec for this feature idea", or "make the parser benchmark faster - try ideas in a loop and keep only what measurably helps." The right skill loads on its own, and Claude runs its checker before handing the file back. To call a skill directly, type its name as a slash command, such as `/wozdev:optimize-prompt`.
 
 ## Updating
 
