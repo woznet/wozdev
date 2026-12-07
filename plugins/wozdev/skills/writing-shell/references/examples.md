@@ -85,13 +85,19 @@ for f in ./*.log; do
 done
 ```
 
-Recursive, safe for any file name:
+Recursive, safe for any file name (bash only - `read -d` is not POSIX):
 
 ```bash
 find "$log_dir" -type f -name '*.log' -print0 \
     | while IFS= read -r -d '' f; do
         gzip -- "$f"
     done
+```
+
+Portable (POSIX sh), letting `find` run the command:
+
+```sh
+find "$log_dir" -type f -name '*.log' -exec gzip -- {} +
 ```
 
 ## Reading Lines
@@ -107,7 +113,8 @@ done
 Good:
 
 ```bash
-while IFS= read -r host; do
+# `|| [[ -n "$host" ]]` keeps a final line that has no trailing newline.
+while IFS= read -r host || [[ -n "$host" ]]; do
     [[ -n "$host" ]] || continue
     ping -c 1 -- "$host"
 done <hosts.txt

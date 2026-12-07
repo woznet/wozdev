@@ -61,13 +61,26 @@ require() {
     done
 }
 
+# preflight FILE... - validate every input and destination before anything is changed,
+# so --dry-run reports the same errors a real run would hit.
+preflight() {
+    local file name seen
+    local -a names=()
+    for file in "$@"; do
+        [[ -f "$file" ]] || die "not a file: $file"
+        # Parameter expansion, not basename: a name like -input.txt is not parsed as an option.
+        name="${file##*/}"
+        for seen in ${names[@]+"${names[@]}"}; do
+            [[ "$seen" != "$name" ]] || die "two inputs share the name: $name"
+        done
+        names+=("$name")
+        [[ ! -e "$output_dir/$name" ]] || die "refusing to overwrite existing file: $output_dir/$name"
+    done
+}
+
 process_file() {
     local file="$1"
-    # Parameter expansion, not basename: a name like -input.txt is not parsed as an option.
-    local name="${file##*/}"
-    local dest="$output_dir/$name"
-    # Never overwrite: an existing file, or an earlier input with the same name, is an error.
-    [[ ! -e "$dest" ]] || die "refusing to overwrite existing file: $dest"
+    local dest="$output_dir/${file##*/}"
     log "processing $file"
     run cp -- "$file" "$dest"
 }
@@ -109,9 +122,10 @@ main() {
     work_dir="$(mktemp -d)"
     trap cleanup EXIT
 
+    preflight "${files[@]}"
+
     local file
     for file in "${files[@]}"; do
-        [[ -f "$file" ]] || die "not a file: $file"
         process_file "$file"
     done
 }

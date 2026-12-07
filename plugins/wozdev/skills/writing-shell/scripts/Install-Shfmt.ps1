@@ -67,6 +67,15 @@ if (-not [Environment]::Is64BitOperatingSystem) {
         ))
 }
 
+# Make a relative -InstallDirectory absolute so the PATH entry works from any directory.
+$InstallDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDirectory)
+
+# Older Windows PowerShell 5.1 hosts default to TLS 1.0/1.1, which GitHub refuses; add TLS 1.2
+# to whatever is already allowed (SystemDefault, value 0, is left to the OS).
+if ([System.Net.ServicePointManager]::SecurityProtocol -ne 0) {
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+}
+
 $WorkDirectory = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('shfmt-{0}' -f [guid]::NewGuid())
 $PreviousProgress = $ProgressPreference
 $ProgressPreference = 'SilentlyContinue'

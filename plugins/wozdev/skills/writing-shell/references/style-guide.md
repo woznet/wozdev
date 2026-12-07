@@ -60,7 +60,7 @@ The house rules for bash and POSIX sh, with the reason for each. ShellCheck code
 - Use bash arrays for lists of arguments or file names: `files+=("$f")`, `"${files[@]}"`, `${#files[@]}`.
 - Never build a command in a string and run it unquoted; build an array: `cmd=(rsync -a "$src" "$dst"); "${cmd[@]}"`.
 - Read lines into an array with `mapfile -t lines < file` (bash 4+), or a `while IFS= read -r` loop.
-- Iterate files with globs, not `ls`: `for f in ./*.log; do [[ -e "$f" ]] || continue; ...; done` (SC2045). Use `find ... -print0 | while IFS= read -r -d '' f` for recursive walks.
+- Iterate files with globs, not `ls`: `for f in ./*.log; do [[ -e "$f" ]] || continue; ...; done` (SC2045). For recursive walks use `find ... -exec cmd {} +` (portable), or in bash only `find ... -print0 | while IFS= read -r -d '' f` (`read -d` is not POSIX; dash rejects it).
 
 ## Input, Output, and Errors
 
@@ -117,5 +117,7 @@ When the script must run under `/bin/sh` (dash, BusyBox ash):
 | `echo -e`                  | `printf`                                                |
 | `set -o pipefail`          | check each stage, or avoid pipelines whose failure matters |
 | `read -a`, `mapfile`       | `while IFS= read -r line` loop                          |
+| `read -d ''` with `-print0` | `find ... -exec cmd {} +`                              |
+| `printf '%q'`              | `printf '%s'` (or a quoting helper using `sed`)         |
 
 `shfmt -ln posix -d script.sh` is a syntax check: bash-only syntax becomes a parse error, but non-POSIX commands and builtin options (`local -a`, `source`, `printf %q`, `echo -e`) still parse. Review against the table above, run `shellcheck -s sh` when it is available, and run the script under the target shell (`dash`, `busybox sh`) when you can.

@@ -48,9 +48,9 @@ Write bash and POSIX sh scripts that are safe by default, easy to read, and prov
 ## Workflow: Write and Check a Shell Script
 
 1. Pick the dialect. Use bash unless the script must run on `/bin/sh` only (Alpine, minimal containers, `sh -c` contexts) - then write POSIX sh.
-2. Start from `references/script-template.sh` for a bash script with usage, an argument loop, `die`, `trap` cleanup, and `main "$@"`. For POSIX sh, change the shebang to `#!/bin/sh`, use `set -eu`, and replace arrays, `[[ ]]`, and `local` as `references/style-guide.md` describes.
+2. Start from `references/script-template.sh` for a bash script with usage, an argument loop, `die`, `trap` cleanup, and `main "$@"`. For POSIX sh, change the shebang to `#!/bin/sh`, use `set -eu`, and replace arrays, `[[ ]]`, `local`, and the `printf ' %q'` in `run()` (use `printf ' %s'`) as `references/style-guide.md` describes.
 3. Write the logic in small functions; quote every expansion; check every command whose failure matters.
-4. Pick the shfmt arguments once and use them for both steps 5 and 6: the house set `-i 4 -ci -bn -ln bash` (`-ln posix` for sh), or no arguments at all inside a project whose `.editorconfig` sets shfmt keys (any flag, `-ln` included, makes shfmt ignore EditorConfig; the dialect is then inferred from the shebang).
+4. Pick the shfmt arguments once and use them for both steps 5 and 6: the house set `-i 4 -ci -bn -ln bash` (`-ln posix` for sh), or no arguments at all inside a project whose `.editorconfig` sets shfmt keys (any flag, `-ln` included, makes shfmt ignore EditorConfig). An EditorConfig `shell_variant` or `language_dialect` overrides the shebang, so for a `#!/bin/sh` script in that mode also run a separate parse check: `shfmt -ln posix script.sh >/dev/null`.
 5. Format: `shfmt -w <args> script.sh` - only when you are writing or were asked to edit the file. For a review-only request, run `shfmt -d <args>` and report the diff instead of rewriting the user's file.
 6. Check: `shfmt -d <args> script.sh` must print nothing and exit 0. A parse error means the syntax is invalid for that dialect - fix it, do not switch dialects to silence it.
 7. Lint when available: `shellcheck -x script.sh`. Fix each finding or, for a deliberate exception, add `# shellcheck disable=SCxxxx` with a reason on the line above.

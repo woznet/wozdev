@@ -10,6 +10,11 @@ set -euo pipefail
 repo='https://github.com/mvdan/sh'
 api='https://api.github.com/repos/mvdan/sh'
 install_dir="${INSTALL_DIR:-$HOME/.local/bin}"
+# Make a relative INSTALL_DIR absolute so the PATH hint below stays valid from any directory.
+case "$install_dir" in
+    /*) ;;
+    *) install_dir="$PWD/$install_dir" ;;
+esac
 version='latest'
 force=0
 
@@ -73,10 +78,13 @@ release_json="$(fetch "$api/releases/tags/$version")"
 expected="$(printf '%s\n' "$release_json" | tr ',' '\n' \
     | awk -v name="\"$asset\"" '
         $0 ~ "\"name\": *" name { found = 1 }
-        found && !done && /"digest":/ { gsub(/.*sha256:|".*/, ""); print tolower($0); done = 1 }')"
+        found && !done && /"digest":/ {
+            if (sub(/.*"sha256:/, "")) { sub(/".*/, ""); print tolower($0) }
+            done = 1
+        }')"
 # awk reads to the end instead of exiting early, so the pipeline never sees SIGPIPE under pipefail.
-if [[ -z "$expected" ]]; then
-    echo "error: no SHA-256 digest found for $asset in release $version" >&2
+if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "error: no valid SHA-256 digest found for $asset in release $version" >&2
     exit 1
 fi
 
