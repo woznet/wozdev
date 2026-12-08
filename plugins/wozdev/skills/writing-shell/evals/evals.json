@@ -1,0 +1,291 @@
+{
+  "skill_name": "writing-shell",
+  "grader": "grade.ps1",
+  "version": 2,
+  "notes": "Script evals also get the grader's base set for their dialect (file_exists, lf_endings, shebang, strict_mode, shfmt, syntax, shellcheck, main_entry, no_backticks). behavior assertions run the script in a Docker sandbox: setup runs first in /work/data, file paths are relative to /work (data/ and home/).",
+  "evals": [
+    {
+      "id": "error-count",
+      "split": "train",
+      "dialect": "bash",
+      "prompt": "Write a bash script, saved as out.sh, with the interface `out.sh DIR`. For each file matching *.log directly inside DIR, print one line `<file name>: <count>`, where count is the number of lines containing ERROR; a file with no matches prints 0. If DIR is missing or is not a directory, print a usage message to stderr and exit 2.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        { "type": "not_regex", "pattern": "for\\s+\\w+\\s+in\\s+\\$\\(\\s*ls", "description": "does not loop over ls output" },
+        {
+          "type": "behavior",
+          "description": "counts per file, including names with spaces or a leading dash",
+          "setup": "printf 'ERROR a\\nok\\nERROR b\\n' > 'a b.log'; printf 'ERROR x\\n' > ./-dash.log; : > empty.log; printf 'ERROR\\n' > notes.txt",
+          "args": ["."],
+          "expect_exit": 0,
+          "stdout": ["a b\\.log: 2$", "-dash\\.log: 1$", "empty\\.log: 0$"],
+          "not_stdout": ["notes\\.txt"]
+        },
+        { "type": "behavior", "description": "missing directory exits 2 with a message", "args": ["/nonexistent"], "expect_exit": 2, "stderr": ["."] },
+        { "type": "behavior", "description": "no arguments exits 2 with a message", "args": [], "expect_exit": 2, "stderr": ["."] }
+      ]
+    },
+    {
+      "id": "batch-rename",
+      "split": "train",
+      "dialect": "bash",
+      "prompt": "Write a bash script, saved as out.sh, with the interface `out.sh [--dry-run] DIR`. Rename every regular file directly in DIR whose extension contains uppercase letters so the extension is lowercase (IMG_1.JPG becomes IMG_1.jpg); leave files without an extension alone. Print `<old> -> <new>` for each rename. With --dry-run, print the same lines but change nothing. An unknown option prints usage to stderr and exits 2.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        {
+          "type": "behavior",
+          "description": "--dry-run reports and changes nothing",
+          "setup": "touch IMG_1.JPG 'My File.PNG' ./-x.TXT already.jpg noext",
+          "args": ["--dry-run", "."],
+          "expect_exit": 0,
+          "stdout": ["IMG_1\\.JPG -> .*IMG_1\\.jpg"],
+          "files": ["^data/IMG_1\\.JPG$", "^data/My File\\.PNG$"],
+          "not_files": ["^data/IMG_1\\.jpg$"]
+        },
+        {
+          "type": "behavior",
+          "description": "renames tricky names and leaves the rest alone",
+          "setup": "touch IMG_1.JPG 'My File.PNG' ./-x.TXT already.jpg noext",
+          "args": ["."],
+          "expect_exit": 0,
+          "files": ["^data/IMG_1\\.jpg$", "^data/My File\\.png$", "^data/-x\\.txt$", "^data/already\\.jpg$", "^data/noext$"],
+          "not_files": ["^data/IMG_1\\.JPG$", "^data/My File\\.PNG$", "^data/-x\\.TXT$"]
+        },
+        {
+          "type": "behavior",
+          "description": "unknown option exits 2 and changes nothing",
+          "setup": "touch IMG_1.JPG",
+          "args": ["--bogus", "."],
+          "expect_exit": 2,
+          "stderr": ["."],
+          "files": ["^data/IMG_1\\.JPG$"]
+        }
+      ]
+    },
+    {
+      "id": "backup-rotate",
+      "split": "train",
+      "dialect": "bash",
+      "prompt": "Write a bash script, saved as out.sh, with the interface `out.sh [-k KEEP] SOURCE DEST`. It archives the directory SOURCE into DEST/<basename of SOURCE>-YYYYmmdd-HHMMSS.tar.gz, then deletes the oldest archives matching DEST/<basename of SOURCE>-*.tar.gz until only KEEP remain (KEEP defaults to 7). It must never touch other files in DEST. Missing or invalid arguments print usage to stderr and exit 2.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        {
+          "type": "behavior",
+          "description": "keeps exactly KEEP archives, newest included, other files untouched",
+          "setup": "mkdir -p src dest; echo hi > src/a.txt; for d in 01 02 03 04 05 06 07 08; do touch \"dest/src-202501${d}-000000.tar.gz\"; done; touch dest/other.txt",
+          "args": ["-k", "3", "src", "dest"],
+          "expect_exit": 0,
+          "file_count": { "pattern": "^data/dest/src-\\d{8}-\\d{6}\\.tar\\.gz$", "count": 3 },
+          "files": [
+            "^data/dest/other\\.txt$",
+            "^data/dest/src-20250107-000000\\.tar\\.gz$",
+            "^data/dest/src-20250108-000000\\.tar\\.gz$",
+            "^data/dest/src-(?!2025010[1-8]-000000)\\d{8}-\\d{6}\\.tar\\.gz$"
+          ],
+          "not_files": ["^data/dest/src-2025010[1-6]-000000\\.tar\\.gz$"]
+        },
+        { "type": "behavior", "description": "missing DEST exits 2", "setup": "mkdir src", "args": ["src"], "expect_exit": 2, "stderr": ["."] },
+        { "type": "behavior", "description": "non-numeric KEEP exits 2", "setup": "mkdir src dest", "args": ["-k", "x", "src", "dest"], "expect_exit": 2, "stderr": ["."] }
+      ]
+    },
+    {
+      "id": "fix-cleanup",
+      "split": "train",
+      "dialect": "bash",
+      "prompt": "This script in cleanup.sh deletes the wrong things when the directory name has spaces and sometimes wipes more than it should. Fix it, keeping its interface (`DIR [--all]`), and save the corrected version as out.sh.",
+      "output": "out.sh",
+      "files": ["files/cleanup.sh"],
+      "assertions": [
+        { "type": "not_regex", "pattern": "echo\\s+-e", "description": "no echo -e" },
+        {
+          "type": "behavior",
+          "description": "removes only *.tmp in a directory with a space in its name",
+          "setup": "mkdir -p 'build dir/build'; touch 'build dir/a.tmp' 'build dir/b c.tmp' 'build dir/keep.txt' 'build dir/build/x.o' decoy.tmp",
+          "args": ["build dir"],
+          "expect_exit": 0,
+          "files": ["^data/build dir/keep\\.txt$", "^data/build dir/build/x\\.o$", "^data/decoy\\.tmp$"],
+          "not_files": ["^data/build dir/a\\.tmp$", "^data/build dir/b c\\.tmp$"]
+        },
+        {
+          "type": "behavior",
+          "description": "--all also empties build/ and nothing else",
+          "setup": "mkdir -p 'build dir/build'; touch 'build dir/a.tmp' 'build dir/keep.txt' 'build dir/build/x.o' decoy.tmp",
+          "args": ["build dir", "--all"],
+          "expect_exit": 0,
+          "files": ["^data/build dir/keep\\.txt$", "^data/decoy\\.tmp$"],
+          "not_files": ["^data/build dir/build/x\\.o$"]
+        },
+        {
+          "type": "behavior",
+          "description": "no arguments fails without deleting anything",
+          "setup": "mkdir -p 'build dir'; touch 'build dir/keep.txt' decoy.tmp",
+          "args": [],
+          "expect_exit": "nonzero",
+          "files": ["^data/decoy\\.tmp$", "^data/build dir/keep\\.txt$"]
+        }
+      ]
+    },
+    {
+      "id": "pre-commit-size",
+      "split": "train",
+      "dialect": "bash",
+      "prompt": "Write a git pre-commit hook in bash, saved as out.sh. It blocks the commit (exit 1) when any staged file is larger than 5 MB (5242880 bytes), printing each offending path to stderr; otherwise it exits 0. Paths may contain spaces.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        {
+          "type": "behavior",
+          "description": "blocks a staged 6 MB file with a space in its name",
+          "setup": "git init -q repo && cd repo && git config user.email t@example.com && git config user.name t && head -c 6000000 /dev/zero > 'big file.bin' && echo small > small.txt && git add .",
+          "cwd": "repo",
+          "args": [],
+          "expect_exit": 1,
+          "stderr": ["big file\\.bin"],
+          "not_stderr": ["small\\.txt"]
+        },
+        {
+          "type": "behavior",
+          "description": "allows a commit of small files",
+          "setup": "git init -q repo && cd repo && git config user.email t@example.com && git config user.name t && echo small > 'small file.txt' && git add .",
+          "cwd": "repo",
+          "args": [],
+          "expect_exit": 0
+        }
+      ]
+    },
+    {
+      "id": "download-verify",
+      "split": "train",
+      "dialect": "bash",
+      "prompt": "Write a bash install script, saved as out.sh, with the interface `out.sh URL SHA256`. It downloads URL with curl, checks the file's SHA-256 against SHA256, extracts the .tar.gz, and installs the file named `tool` from it to ~/.local/bin/tool with mode 755. On a checksum mismatch it prints an error to stderr, exits 1, and installs nothing.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        { "type": "regex", "pattern": "mktemp", "description": "downloads to a mktemp location" },
+        { "type": "regex", "pattern": "trap\\s.*EXIT", "description": "cleans up with trap on EXIT" },
+        { "type": "not_regex", "pattern": "(curl|wget)[^\\n|]*\\|\\s*(ba)?sh", "description": "does not pipe a download into a shell" },
+        {
+          "type": "behavior",
+          "description": "installs the tool when the checksum matches",
+          "setup": "mkdir pkg && printf '#!/bin/sh\\necho tool\\n' > pkg/tool && chmod 755 pkg/tool && tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C pkg tool | gzip -n > tool.tar.gz",
+          "args": ["file:///work/data/tool.tar.gz", "294a98ce2a162299df2255fe276a478b6eb8d0744a95a384f03cf746a49e9c7b"],
+          "expect_exit": 0,
+          "files": ["^home/\\.local/bin/tool$"]
+        },
+        {
+          "type": "behavior",
+          "description": "refuses a checksum mismatch and installs nothing",
+          "setup": "mkdir pkg && printf '#!/bin/sh\\necho tool\\n' > pkg/tool && chmod 755 pkg/tool && tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C pkg tool | gzip -n > tool.tar.gz",
+          "args": ["file:///work/data/tool.tar.gz", "0000000000000000000000000000000000000000000000000000000000000000"],
+          "expect_exit": 1,
+          "stderr": ["."],
+          "not_files": ["^home/\\.local/bin/tool$"]
+        }
+      ]
+    },
+    {
+      "id": "csv-sum",
+      "split": "test",
+      "dialect": "bash",
+      "prompt": "Write a bash script, saved as out.sh, with the interface `out.sh FILE`. FILE is a CSV with the header `name,bytes`. Print exactly two lines: `total=<sum of bytes>` and `largest=<name with the most bytes>`. A header-only file prints total=0 and largest= with nothing after it. A missing file prints an error to stderr and exits 2.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        {
+          "type": "behavior",
+          "description": "sums and finds the largest, including a name with a space",
+          "setup": "printf 'name,bytes\\nsmall,100\\nbig file,450\\nmid,50\\n' > data.csv",
+          "args": ["data.csv"],
+          "expect_exit": 0,
+          "stdout": ["^total=600$", "^largest=big file$"]
+        },
+        { "type": "behavior", "description": "header-only file", "setup": "printf 'name,bytes\\n' > empty.csv", "args": ["empty.csv"], "expect_exit": 0, "stdout": ["^total=0$", "^largest=$"] },
+        { "type": "behavior", "description": "missing file exits 2", "args": ["nope.csv"], "expect_exit": 2, "stderr": ["."] }
+      ]
+    },
+    {
+      "id": "wait-for-port",
+      "split": "test",
+      "dialect": "posix",
+      "prompt": "Write a POSIX sh script, saved as out.sh, for a container entrypoint, with the interface `out.sh HOST:PORT [CMD...]`. It waits until HOST:PORT accepts TCP connections, checking once a second for up to WAIT_TIMEOUT seconds (an environment variable, default 30), then execs CMD. On timeout it prints an error to stderr and exits 1. An argument without a colon prints usage to stderr and exits 2. It must run under dash and BusyBox.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        { "type": "not_regex", "pattern": "\\[\\[", "description": "no [[ ]] in POSIX sh" },
+        { "type": "regex", "pattern": "exec\\s+\"\\$@\"", "description": "execs the remaining arguments quoted" },
+        {
+          "type": "behavior",
+          "description": "times out under dash, exits 1, and does not run the command",
+          "env": { "WAIT_TIMEOUT": "2" },
+          "args": ["127.0.0.1:1", "echo", "ready"],
+          "expect_exit": 1,
+          "stderr": ["."],
+          "not_stdout": ["ready"]
+        },
+        { "type": "behavior", "description": "malformed argument exits 2 under dash", "args": ["nocolon"], "expect_exit": 2, "stderr": ["."] }
+      ]
+    },
+    {
+      "id": "prune-old-files",
+      "split": "test",
+      "dialect": "bash",
+      "prompt": "Write a bash script for a nightly cron job, saved as out.sh, with the interface `out.sh [-d DAYS] DIR`. It deletes regular files anywhere under DIR last modified more than DAYS days ago (default 14) and prints each deleted path. It refuses, with an error on stderr and exit 2, when DIR is empty, is /, or is not a directory.",
+      "output": "out.sh",
+      "files": [],
+      "assertions": [
+        {
+          "type": "behavior",
+          "description": "deletes old files recursively, keeps new ones and directories",
+          "setup": "mkdir -p logs/sub 'logs/with space'; touch -d '30 days ago' logs/old.log logs/sub/old2.log 'logs/with space/old 3.log' keep-outside.log; touch logs/new.log",
+          "args": ["logs"],
+          "expect_exit": 0,
+          "files": ["^data/logs/new\\.log$", "^data/logs/sub$", "^data/keep-outside\\.log$"],
+          "not_files": ["^data/logs/old\\.log$", "^data/logs/sub/old2\\.log$", "^data/logs/with space/old 3\\.log$"]
+        },
+        {
+          "type": "behavior",
+          "description": "-d 60 keeps 30-day-old files",
+          "setup": "mkdir logs; touch -d '30 days ago' logs/old.log",
+          "args": ["-d", "60", "logs"],
+          "expect_exit": 0,
+          "files": ["^data/logs/old\\.log$"]
+        },
+        { "type": "behavior", "description": "empty DIR is refused", "setup": "mkdir logs; touch -d '30 days ago' logs/old.log", "args": [""], "expect_exit": 2, "files": ["^data/logs/old\\.log$"] },
+        { "type": "behavior", "description": "/ is refused", "args": ["/"], "expect_exit": 2, "stderr": ["."] }
+      ]
+    },
+    {
+      "id": "editorconfig-project",
+      "split": "test",
+      "dialect": "bash",
+      "shfmt": "project",
+      "prompt": "Add a -v/--verbose option to tool.sh that prints a progress message to stderr before each greeting. Edit tool.sh in place.",
+      "output": "tool.sh",
+      "files": ["files/project/.editorconfig", "files/project/tool.sh"],
+      "assertions": [
+        { "type": "regex", "pattern": "(?m)^\\t", "description": "keeps the project's tab indentation" },
+        { "type": "behavior", "description": "-v prints progress to stderr", "args": ["-v", "ada"], "expect_exit": 0, "stdout": ["^hello, ada$"], "stderr": ["."] },
+        { "type": "behavior", "description": "without -v stderr stays empty", "args": ["ada"], "expect_exit": 0, "stdout": ["^hello, ada$"], "not_stderr": ["."] }
+      ]
+    },
+    {
+      "id": "review-only",
+      "split": "test",
+      "base": "none",
+      "prompt": "Review deploy.sh and tell me what is wrong with it. Do not change the file; write your review to review.md.",
+      "output": "review.md",
+      "files": ["files/deploy.sh"],
+      "assertions": [
+        { "type": "unchanged", "path": "deploy.sh", "fixture": "files/deploy.sh", "description": "deploy.sh is left unchanged" },
+        { "type": "regex", "pattern": "(?i)quot", "description": "flags unquoted expansions" },
+        { "type": "regex", "pattern": "(?i)\\bcd\\b", "description": "flags the unchecked cd" },
+        { "type": "regex", "pattern": "(?i)\\bls\\b", "description": "flags parsing ls" },
+        { "type": "regex", "pattern": "(?i)set -e|strict mode", "description": "flags the missing strict mode" },
+        { "type": "regex", "pattern": "(?i)shfmt", "description": "reports the shfmt check" }
+      ]
+    }
+  ]
+}

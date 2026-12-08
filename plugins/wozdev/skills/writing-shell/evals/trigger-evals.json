@@ -1,0 +1,25 @@
+{
+  "skill_name": "writing-shell",
+  "queries": [
+    { "query": "Write a bash script that renames all .jpeg files in a folder to .jpg", "should_trigger": true, "split": "train" },
+    { "query": "my deploy.sh fails with 'unbound variable' on line 12, here it is: set -u; echo $TARGET_ENV", "should_trigger": true, "split": "train" },
+    { "query": "turn this one-liner into a reusable script: find . -name '*.pyc' -delete", "should_trigger": true, "split": "train" },
+    { "query": "can you review entrypoint.sh for my Docker image? it runs under /bin/sh on alpine", "should_trigger": true, "split": "train" },
+    { "query": "write a cron job script that backs up /etc to a tarball every night", "should_trigger": true, "split": "train" },
+    { "query": "make a git pre-push hook that runs the tests first", "should_trigger": true, "split": "train" },
+    { "query": "write a PowerShell function that lists stopped services", "should_trigger": false, "split": "train" },
+    { "query": "fix the formatting of this README.md table", "should_trigger": false, "split": "train" },
+    { "query": "write a Python script that parses a CSV and prints the average", "should_trigger": false, "split": "train" },
+    { "query": "add a target to my Makefile that runs go vet", "should_trigger": false, "split": "train" },
+    { "query": "what does the -i flag of sed do?", "should_trigger": false, "split": "train" },
+    { "query": "write a zsh prompt theme that shows the git branch", "should_trigger": false, "split": "train" },
+    { "query": "write an install script that downloads a binary from GitHub releases and verifies its checksum", "should_trigger": true, "split": "test" },
+    { "query": "refactor this bash script to use functions and a main entry point", "should_trigger": true, "split": "test" },
+    { "query": "the CI step `for f in $(ls *.txt); do cat $f; done` breaks on file names with spaces, fix it", "should_trigger": true, "split": "test" },
+    { "query": "make this script work with dash instead of bash", "should_trigger": true, "split": "test" },
+    { "query": "write an Intune remediation script that clears the Teams cache", "should_trigger": false, "split": "test" },
+    { "query": "explain the difference between a process and a thread", "should_trigger": false, "split": "test" },
+    { "query": "write a Dockerfile for a Node app", "should_trigger": false, "split": "test" },
+    { "query": "write a fish shell function that activates a virtualenv", "should_trigger": false, "split": "test" }
+  ]
+}
