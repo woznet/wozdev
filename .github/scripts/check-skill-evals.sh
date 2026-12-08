@@ -49,7 +49,8 @@ check_evals_dir() {
             check_json "$file" 'all(.evals[].assertions[]; (.description | type) == "string")' 'every assertion needs a description'
             check_json "$file" 'all(.evals[].assertions[]; .type == "regex" or .type == "not_regex" or .type == "unchanged" or .type == "behavior")' 'assertion type must be regex, not_regex, unchanged, or behavior'
             check_json "$file" 'all(.evals[].assertions[] | select(.type == "regex" or .type == "not_regex"); (.pattern | type) == "string")' 'regex assertions need a pattern'
-            check_json "$file" 'all(.evals[].assertions[] | select(.type == "unchanged"); (.path | type) == "string")' 'unchanged assertions need a path'
+            check_json "$file" 'all(.evals[]; (.files | type) == "array" and all(.files[]; type == "string"))' 'every eval needs a files array of paths ([] for no inputs)'
+            check_json "$file" 'all(.evals[].assertions[] | select(.type == "unchanged"); (.path | type) == "string" and (.fixture | type) == "string")' 'unchanged assertions need a path and a fixture'
             check_json "$file" 'all(.evals[].assertions[] | select(.type == "behavior"); (.expect_exit == null) or (.expect_exit | type) == "number" or (.expect_exit | type) == "array" or .expect_exit == "nonzero")' 'behavior expect_exit must be a number, a list, or "nonzero"'
             # shellcheck disable=SC2016 # $f and $p are jq variables.
             check_json "$file" 'all(.evals[]; (.files // []) as $f | all(.assertions[] | select(.type == "unchanged"); .path as $p | any($f[]; . == $p or endswith("/" + $p))))' 'an unchanged path must be one of the eval input files'
@@ -67,7 +68,7 @@ check_evals_dir() {
                 if [[ ! -f "$dir/$input" ]]; then
                     fail "$file: input file $input does not exist"
                 fi
-            done < <(jq -r '.evals[].files[]?' "$file")
+            done < <(jq -r '.evals[].files[]?, (.evals[].assertions[] | select(.type == "unchanged") | .fixture // empty), (.evals[].assertions[] | select(.type == "behavior") | .fixture // empty)' "$file")
         fi
     else
         fail "$dir: evals.json is missing"

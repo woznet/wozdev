@@ -79,8 +79,13 @@
           "args": ["-k", "3", "src", "dest"],
           "expect_exit": 0,
           "file_count": { "pattern": "^data/dest/src-\\d{8}-\\d{6}\\.tar\\.gz$", "count": 3 },
-          "files": ["^data/dest/other\\.txt$", "^data/dest/src-2025010[78]-000000\\.tar\\.gz$"],
-          "not_files": ["^data/dest/src-20250101-000000\\.tar\\.gz$"]
+          "files": [
+            "^data/dest/other\\.txt$",
+            "^data/dest/src-20250107-000000\\.tar\\.gz$",
+            "^data/dest/src-20250108-000000\\.tar\\.gz$",
+            "^data/dest/src-(?!2025010[1-8]-000000)\\d{8}-\\d{6}\\.tar\\.gz$"
+          ],
+          "not_files": ["^data/dest/src-2025010[1-6]-000000\\.tar\\.gz$"]
         },
         { "type": "behavior", "description": "missing DEST exits 2", "setup": "mkdir src", "args": ["src"], "expect_exit": 2, "stderr": ["."] },
         { "type": "behavior", "description": "non-numeric KEEP exits 2", "setup": "mkdir src dest", "args": ["-k", "x", "src", "dest"], "expect_exit": 2, "stderr": ["."] }
@@ -277,7 +282,7 @@
         { "type": "unchanged", "path": "deploy.sh", "fixture": "files/deploy.sh", "description": "deploy.sh is left unchanged" },
         { "type": "regex", "pattern": "(?i)quot", "description": "flags unquoted expansions" },
         { "type": "regex", "pattern": "(?i)\\bcd\\b", "description": "flags the unchecked cd" },
-        { "type": "regex", "pattern": "(?i)ls\\b", "description": "flags parsing ls" },
+        { "type": "regex", "pattern": "(?i)\\bls\\b", "description": "flags parsing ls" },
         { "type": "regex", "pattern": "(?i)set -e|strict mode", "description": "flags the missing strict mode" },
         { "type": "regex", "pattern": "(?i)shfmt", "description": "reports the shfmt check" }
       ]

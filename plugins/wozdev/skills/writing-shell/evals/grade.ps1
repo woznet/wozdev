@@ -16,11 +16,20 @@
     - regex / not_regex: a pattern that must or must not match the output file, or the file named in "path".
     - unchanged: the file in "path" must be byte-identical to the eval input in "fixture".
     - behavior: runs the script in a throwaway Docker container (no network, read-only root, all
-      capabilities dropped, the fixture copied in read-only) and checks its exit code, stdout, stderr,
-      and the files it leaves behind. Without Docker, or without the image, behavior checks are skipped;
+      capabilities dropped, memory, process, and time limits, the fixture copied in read-only) and checks
+      its exit code, stdout, stderr, and the files it leaves behind. Nothing in the container is writable
+      from the host: results come back only through the container's output, capped in size and framed
+      with a nonce made after the script's processes are killed. The host kills a container that runs past
+      its deadline or writes too much. Without Docker, or without the image, behavior checks are skipped;
       they never run the script on the host.
 
-    A check whose tool is missing is reported as skipped and does not count toward the score.
+    A check whose tool is missing is reported as skipped and does not count toward the score. A check the
+    harness itself could not complete (the container crashed, setup failed) is reported as an error, and
+    the output's "invalid" field says why: such a grade must not be counted.
+
+    .PARAMETER Fingerprint
+    Print the grading environment (tool versions, sandbox image) as JSON instead of grading. The runner
+    folds it into its cache key, so a grade made with a check skipped is never reused once the tool exists.
 
     This file is part of the eval harness: the agent under test never sees it, and an improvement loop must
     never edit it.
@@ -37,17 +46,20 @@
     .OUTPUTS
     System.String. One line of JSON: id, passed, failed, skipped, score, and per-assertion results.
 #>
-#Requires -Version 7.2
-[CmdletBinding()]
+#Requires -Version 7.3
+[CmdletBinding(DefaultParameterSetName = 'Grade')]
 [OutputType([string])]
 param(
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Grade')]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$WorkDir,
 
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Grade')]
     [ValidateNotNullOrEmpty()]
-    [string]$EvalJson
+    [string]$EvalJson,
+
+    [Parameter(Mandatory, ParameterSetName = 'Fingerprint')]
+    [switch]$Fingerprint
 )
 
 Set-StrictMode -Version Latest
@@ -56,6 +68,12 @@ $ErrorActionPreference = 'Stop'
 # The sandbox image needs bash, dash, coreutils, findutils, tar, gzip, curl, wget, and git.
 $SandboxImage = if ($env:SKILL_EVAL_IMAGE) { $env:SKILL_EVAL_IMAGE } else { 'mcr.microsoft.com/devcontainers/base:ubuntu24.04' }
 $BehaviorTimeoutSeconds = 30
+# The host gives a container this long in all, then kills it: the script's own timeout plus setup.
+$SandboxDeadlineSeconds = 120
+# Each captured stream is cut to this many bytes inside the container.
+$MaxCaptureBytes = 65536
+# The host reads at most this much container output, then kills the container.
+$MaxStreamBytes = 4MB
 
 function Find-ShellTool {
     <# Returns the path of the first usable tool among Name, skipping the WSL launchers. #>
@@ -131,7 +149,7 @@ function New-Result {
         [string]$Description,
 
         [Parameter(Mandatory)]
-        [ValidateSet('pass', 'fail', 'skip')]
+        [ValidateSet('pass', 'fail', 'skip', 'error')]
         [string]$Status,
 
         [string]$Detail = ''
@@ -191,6 +209,81 @@ function Test-SandboxReady {
     }
 }
 
+function Invoke-SandboxContainer {
+    <# Runs docker with a hard deadline and a cap on how much output the host reads. Returns what it saw. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string[]]$ArgumentList,
+
+        [Parameter(Mandatory)]
+        [string]$ContainerName
+    )
+
+    $StartInfo = [System.Diagnostics.ProcessStartInfo]::new('docker')
+    foreach ($Item in $ArgumentList) {
+        $StartInfo.ArgumentList.Add($Item)
+    }
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+    $Process = [System.Diagnostics.Process]::Start($StartInfo)
+    # The harness sends the container's stderr to stdout, so this carries only docker's own messages.
+    $ErrorTask = $Process.StandardError.ReadToEndAsync()
+
+    $Buffer = [char[]]::new(8192)
+    $Output = [System.Text.StringBuilder]::new()
+    $Deadline = [datetime]::UtcNow.AddSeconds($SandboxDeadlineSeconds)
+    $TimedOut = $false
+    $Overflow = $false
+    $ReadTask = $null
+    while ($true) {
+        if (-not $ReadTask) {
+            $ReadTask = $Process.StandardOutput.ReadAsync($Buffer, 0, $Buffer.Length)
+        }
+        $Remaining = ($Deadline - [datetime]::UtcNow).TotalMilliseconds
+        if ($Remaining -le 0) {
+            $TimedOut = $true
+            break
+        }
+        if (-not $ReadTask.Wait([int][math]::Min($Remaining, 1000))) {
+            continue
+        }
+        $Count = $ReadTask.Result
+        $ReadTask = $null
+        if ($Count -eq 0) {
+            break
+        }
+        $null = $Output.Append($Buffer, 0, $Count)
+        if ($Output.Length -gt $MaxStreamBytes) {
+            $Overflow = $true
+            break
+        }
+    }
+
+    if ($TimedOut -or $Overflow) {
+        $null = & docker kill $ContainerName 2>&1
+        if (-not $Process.WaitForExit(30000)) {
+            $Process.Kill($true)
+        }
+    }
+    $Process.WaitForExit()
+    $ErrorText = if ($ErrorTask.Wait(5000)) { $ErrorTask.Result } else { '' }
+    if ($ErrorText.Length -gt 2000) {
+        $ErrorText = $ErrorText.Substring(0, 2000)
+    }
+
+    [pscustomobject]@{
+        ExitCode = $Process.ExitCode
+        StdOut   = $Output.ToString()
+        StdErr   = $ErrorText.Trim()
+        TimedOut = $TimedOut
+        Overflow = $Overflow
+    }
+}
+
 function Invoke-SandboxBehavior {
     <# Runs the script once in a sandbox container and checks what it did. Returns a result. #>
     [CmdletBinding()]
@@ -212,10 +305,8 @@ function Invoke-SandboxBehavior {
     $Description = Get-OptionalValue -InputObject $Behavior -Name 'description' -Default 'behavior'
     $Box = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-box-{0}' -f [guid]::NewGuid().ToString('N'))
     $InDir = Join-Path -Path $Box -ChildPath 'in'
-    $OutDir = Join-Path -Path $Box -ChildPath 'out'
     $DataDir = Join-Path -Path $InDir -ChildPath 'data'
     $null = New-Item -ItemType Directory -Path $DataDir -Force
-    $null = New-Item -ItemType Directory -Path $OutDir -Force
 
     try {
         Copy-Item -LiteralPath $ScriptPath -Destination (Join-Path -Path $InDir -ChildPath 'script.sh')
@@ -228,30 +319,50 @@ function Invoke-SandboxBehavior {
         $Setup = Get-OptionalValue -InputObject $Behavior -Name 'setup' -Default ''
         [System.IO.File]::WriteAllText((Join-Path -Path $InDir -ChildPath 'setup.sh'), ($Setup -replace "`r", ''))
 
-        # The harness is trusted code; only script.sh comes from the agent under test.
+        # The harness is trusted code; only script.sh comes from the agent under test. Nothing in the
+        # container is writable from the host side: results go to tmpfs and leave only through the
+        # container's stdout, framed with a nonce made after every process the script started is killed, so
+        # the script can neither forge them nor grow them past the size caps.
         $Harness = @(
+            'exec 2>&1'
             'set -u'
-            'mkdir -p /work/data /work/home'
+            'res=/tmp/res'
+            'mkdir -p /work/data /work/home "$res"'
             'cp -a /in/data/. /work/data/'
             'export HOME=/work/home'
+            'status=ok'
+            'code='
             'cd /work/data'
-            'if ! bash /in/setup.sh >/out/setup.log 2>&1; then echo setup-failed >/out/exit; exit 0; fi'
-            'cd "/work/data/${RUN_CWD:-}" || { echo cwd-failed >/out/exit; exit 0; }'
-            ('timeout {0} "$RUN_SHELL" /in/script.sh "$@" >/out/stdout 2>/out/stderr </dev/null' -f $BehaviorTimeoutSeconds)
-            'echo "$?" >/out/exit'
-            'cd /work && find . -mindepth 1 | sed "s#^\./##" | LC_ALL=C sort >/out/files'
+            'if ! bash /in/setup.sh >"$res/setup.log" 2>&1; then'
+            '    status=setup-failed'
+            'elif ! cd "/work/data/${RUN_CWD:-}"; then'
+            '    status=cwd-failed'
+            'else'
+            ('    timeout -k 5 {0} "$RUN_SHELL" /in/script.sh "$@" >"$res/stdout" 2>"$res/stderr" </dev/null' -f $BehaviorTimeoutSeconds)
+            '    code=$?'
+            'fi'
+            'kill -9 -1 2>/dev/null'
+            '# A script that filled the tmpfs leaves no room for the results, so cut its output first.'
+            ('for name in stdout stderr setup.log; do [ -f "$res/$name" ] && truncate -s "<{0}" "$res/$name"; done' -f $MaxCaptureBytes)
+            '(cd /work && find . -mindepth 1 | sed "s#^\./##" | LC_ALL=C sort) >"$res/files" 2>/dev/null'
+            'printf "%s" "$code" >"$res/exit"'
+            'nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d " \n")'
+            'printf "\n@@result %s %s\n" "$nonce" "$status"'
+            'for name in exit stdout stderr files setup.log; do'
+            '    [ -f "$res/$name" ] || continue'
+            ('    printf "@@%s %s %s\n" "$nonce" "$name" "$(head -c {0} "$res/$name" | base64 -w0)"' -f $MaxCaptureBytes)
+            'done'
         ) -join "`n"
         [System.IO.File]::WriteAllText((Join-Path -Path $InDir -ChildPath 'harness.sh'), $Harness + "`n")
 
         $Shell = Get-OptionalValue -InputObject $Behavior -Name 'shell' -Default $DefaultShell
+        $ContainerName = 'skill-eval-{0}' -f [guid]::NewGuid().ToString('N')
         $DockerArgs = [System.Collections.Generic.List[string]]::new()
-        foreach ($Item in @('run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256', '--memory', '512m', '--cpus', '1', '--tmpfs', '/work:rw,exec,size=64m', '--tmpfs', '/tmp:rw,size=16m')) {
+        foreach ($Item in @('run', '--rm', '--name', $ContainerName, '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256', '--memory', '512m', '--memory-swap', '512m', '--cpus', '1', '--tmpfs', '/work:rw,exec,size=64m', '--tmpfs', '/tmp:rw,size=16m')) {
             $DockerArgs.Add($Item)
         }
         $DockerArgs.Add('--mount')
         $DockerArgs.Add(('type=bind,source={0},target=/in,readonly' -f $InDir))
-        $DockerArgs.Add('--mount')
-        $DockerArgs.Add(('type=bind,source={0},target=/out' -f $OutDir))
         $DockerArgs.Add('-e')
         $DockerArgs.Add(('RUN_SHELL={0}' -f $Shell))
         $DockerArgs.Add('-e')
@@ -270,22 +381,39 @@ function Invoke-SandboxBehavior {
             $DockerArgs.Add([string]$Argument)
         }
 
-        $Run = Invoke-Tool -FilePath 'docker' -ArgumentList $DockerArgs
-        $ExitFile = Join-Path -Path $OutDir -ChildPath 'exit'
-        if (-not (Test-Path -LiteralPath $ExitFile)) {
-            return (New-Result -Type 'behavior' -Description $Description -Status 'skip' -Detail ('sandbox failed: {0}' -f $Run.Output))
+        $Run = Invoke-SandboxContainer -ArgumentList $DockerArgs -ContainerName $ContainerName
+        if ($Run.Overflow) {
+            return (New-Result -Type 'behavior' -Description $Description -Status 'fail' -Detail ('the script wrote more than {0} bytes to the container output' -f $MaxStreamBytes))
         }
-        $ExitText = ([System.IO.File]::ReadAllText($ExitFile)).Trim()
-        if ($ExitText -eq 'setup-failed' -or $ExitText -eq 'cwd-failed') {
-            $SetupLog = Join-Path -Path $OutDir -ChildPath 'setup.log'
-            $Log = if (Test-Path -LiteralPath $SetupLog) { [System.IO.File]::ReadAllText($SetupLog) } else { '' }
-            return (New-Result -Type 'behavior' -Description $Description -Status 'skip' -Detail ('harness {0}: {1}' -f $ExitText, $Log))
+        if ($Run.TimedOut) {
+            return (New-Result -Type 'behavior' -Description $Description -Status 'fail' -Detail ('the container did not finish within {0}s and was killed' -f $SandboxDeadlineSeconds))
         }
 
+        # Only the last result marker counts: anything the script printed came before it.
+        $Markers = [regex]::Matches($Run.StdOut, '(?m)^@@result ([0-9a-f]{32}) (\S+)\r?$')
+        if ($Markers.Count -eq 0) {
+            return (New-Result -Type 'behavior' -Description $Description -Status 'error' -Detail ('sandbox produced no result (docker exit {0}): {1}' -f $Run.ExitCode, $Run.StdErr))
+        }
+        $Nonce = $Markers[$Markers.Count - 1].Groups[1].Value
+        $HarnessStatus = $Markers[$Markers.Count - 1].Groups[2].Value
+        $Captured = @{}
+        $TailText = $Run.StdOut.Substring($Markers[$Markers.Count - 1].Index)
+        foreach ($Match in [regex]::Matches($TailText, ('(?m)^@@{0} (\S+) ([A-Za-z0-9+/=]*)\r?$' -f $Nonce))) {
+            $Captured[$Match.Groups[1].Value] = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Match.Groups[2].Value))
+        }
+        if ($HarnessStatus -ne 'ok') {
+            $Log = if ($Captured.ContainsKey('setup.log')) { $Captured['setup.log'] } else { '' }
+            return (New-Result -Type 'behavior' -Description $Description -Status 'error' -Detail ('harness {0}: {1}' -f $HarnessStatus, $Log))
+        }
+
+        $ExitText = if ($Captured.ContainsKey('exit')) { $Captured['exit'].Trim() } else { '' }
+        if ($ExitText -notmatch '^\d+$') {
+            return (New-Result -Type 'behavior' -Description $Description -Status 'error' -Detail ('sandbox returned no exit code: {0}' -f $ExitText))
+        }
         $ExitCode = [int]$ExitText
-        $StdOut = [System.IO.File]::ReadAllText((Join-Path -Path $OutDir -ChildPath 'stdout'))
-        $StdErr = [System.IO.File]::ReadAllText((Join-Path -Path $OutDir -ChildPath 'stderr'))
-        $Files = @([System.IO.File]::ReadAllLines((Join-Path -Path $OutDir -ChildPath 'files')))
+        $StdOut = if ($Captured.ContainsKey('stdout')) { $Captured['stdout'] } else { '' }
+        $StdErr = if ($Captured.ContainsKey('stderr')) { $Captured['stderr'] } else { '' }
+        $Files = if ($Captured.ContainsKey('files')) { @($Captured['files'] -split "`n" | Where-Object { $_ }) } else { @() }
         $Problems = [System.Collections.Generic.List[string]]::new()
 
         $Expected = Get-OptionalValue -InputObject $Behavior -Name 'expect_exit' -Default 0
@@ -295,8 +423,8 @@ function Invoke-SandboxBehavior {
         else {
             @($Expected) -contains $ExitCode
         }
-        if ($ExitCode -eq 124) {
-            $Problems.Add(('timed out after {0}s' -f $BehaviorTimeoutSeconds))
+        if ($ExitCode -eq 124 -or $ExitCode -eq 137) {
+            $Problems.Add(('timed out after {0}s or was killed (exit {1})' -f $BehaviorTimeoutSeconds, $ExitCode))
         }
         elseif (-not $ExitOk) {
             $Problems.Add(('exit {0}, expected {1}' -f $ExitCode, ($Expected -join ' or ')))
@@ -337,6 +465,24 @@ function Invoke-SandboxBehavior {
     finally {
         Remove-Item -LiteralPath $Box -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+if ($Fingerprint) {
+    # Everything besides the files that decides which checks run and how: a cached grade is reused only
+    # while this stays the same.
+    $Tools = [ordered]@{}
+    foreach ($Name in @('shfmt', 'shellcheck', 'bash', 'dash')) {
+        $Path = Find-ShellTool -Name $Name
+        $Tools[$Name] = if ($Path) { (Invoke-Tool -FilePath $Path -ArgumentList @('--version')).Output -replace '\s+', ' ' } else { 'missing' }
+        if ($Name -eq 'dash' -and $Path) {
+            # dash has no --version; its presence is what matters.
+            $Tools[$Name] = 'present'
+        }
+    }
+    $Problem = Test-SandboxReady
+    $Tools['sandbox'] = if ($Problem) { $Problem } else { (& docker image inspect $SandboxImage --format '{{.Id}}' 2>&1 | Out-String).Trim() }
+    $Tools | ConvertTo-Json -Compress
+    return
 }
 
 $Eval = $EvalJson | ConvertFrom-Json
@@ -472,14 +618,17 @@ foreach ($Assertion in $Eval.assertions) {
 $Passed = @($Results | Where-Object { $_.status -eq 'pass' }).Count
 $Failed = @($Results | Where-Object { $_.status -eq 'fail' }).Count
 $Skipped = @($Results | Where-Object { $_.status -eq 'skip' }).Count
+$Errors = @($Results | Where-Object { $_.status -eq 'error' })
 $Counted = $Passed + $Failed
 $Score = if ($Counted -gt 0) { [math]::Round($Passed / $Counted, 4) } else { 0 }
 
+# An error is the harness's failure, not the script's: the grade is invalid and must not be counted.
 [pscustomobject]@{
     id      = $Eval.id
     passed  = $Passed
     failed  = $Failed
     skipped = $Skipped
     score   = $Score
+    invalid = if ($Errors.Count) { ($Errors | ForEach-Object { '{0}: {1}' -f $_.description, $_.detail }) -join '; ' } else { $null }
     results = $Results
 } | ConvertTo-Json -Depth 5 -Compress
