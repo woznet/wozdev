@@ -1,16 +1,82 @@
 {
   "task": {
     "score_delta": 0.01,
+    "cost_delta": 0.0852,
+    "note": "Reference floors for all 11 evals at 3 runs per arm; a gate recomputes them for its own evals and run counts from items.",
     "aa_delta": 0.0,
-    "two_se": 0.0071,
-    "cost_delta": 0.0946,
-    "cost_two_se": 0.0946,
     "method": "within-eval variance",
     "runs": 3,
     "split": "all",
-    "items": 11,
     "version": "worktree",
-    "model": "default",
-    "measured_at": "2026-12-08"
+    "model": "claude-opus-5-5",
+    "measured_at": "2026-12-08",
+    "items": {
+      "backup-rotate": {
+        "n": 3,
+        "score_sd": 0.0481,
+        "cost_mean": 0.3919,
+        "cost_sd": 0.0155
+      },
+      "batch-rename": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2577,
+        "cost_sd": 0.0429
+      },
+      "csv-sum": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2454,
+        "cost_sd": 0.0184
+      },
+      "download-verify": {
+        "n": 3,
+        "score_sd": 0.0412,
+        "cost_mean": 0.2822,
+        "cost_sd": 0.0172
+      },
+      "editorconfig-project": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2187,
+        "cost_sd": 0.01
+      },
+      "error-count": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.31,
+        "cost_sd": 0.1527
+      },
+      "fix-cleanup": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.236,
+        "cost_sd": 0.0174
+      },
+      "pre-commit-size": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2362,
+        "cost_sd": 0.0151
+      },
+      "prune-old-files": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2751,
+        "cost_sd": 0.0334
+      },
+      "review-only": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2654,
+        "cost_sd": 0.0331
+      },
+      "wait-for-port": {
+        "n": 3,
+        "score_sd": 0.0,
+        "cost_mean": 0.2351,
+        "cost_sd": 0.0184
+      }
+    }
   }
 }

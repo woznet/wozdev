@@ -136,6 +136,13 @@ The eval set was rebuilt in response (version 2, 11 evals). The numbers above ar
   - The cost noise floor, worked out from the cached version 2 runs at no cost, is 9.5%. A change must cut cost per eval by more than that.
   - The mean cost per run with the skill is $0.31.
   - A stub test passed a 35% cheaper candidate. It failed a cheaper candidate with worse scores, and a candidate that saved only 0.5%. Each was decided after 2 of 4 rounds.
+- **Per-eval noise floor (2026-12-08, `claude-opus-5-5`):** the A/A run was repeated with saturation off, so `evals/noise-floor.json` now holds each eval's spread, and a gate works out its own floor from it.
+  - All 33 runs counted (none invalid), for $8.86, in about 25 minutes.
+  - The skill scored 0.993 and fired in every run. The mean cost per run was $0.27.
+  - The score floor is the 0.01 minimum. The reference cost floor for all 11 evals is 8.5%.
+  - Three runs missed:
+    - `backup-rotate` once, on shellcheck SC2015 (`A && B || C`), a genuine slip.
+    - `download-verify` twice, on its behavior check. Both scripts limited curl to `--proto '=https,http'`, which is good practice, and the fixture serves the download from a `file://` URL. This check penalizes safer code. It needs fixing in a separate evals change, and `download-verify`'s spread must then be measured again.
 
 ## Caveats
 
