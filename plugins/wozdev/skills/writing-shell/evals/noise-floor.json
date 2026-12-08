@@ -1,0 +1,16 @@
+{
+  "task": {
+    "score_delta": 0.01,
+    "aa_delta": 0.0,
+    "two_se": 0.0071,
+    "cost_delta": 0.0946,
+    "cost_two_se": 0.0946,
+    "method": "within-eval variance",
+    "runs": 3,
+    "split": "all",
+    "items": 11,
+    "version": "worktree",
+    "model": "default",
+    "measured_at": "2026-12-08"
+  }
+}

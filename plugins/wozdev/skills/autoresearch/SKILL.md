@@ -93,6 +93,20 @@ For a run longer than one session, end each session at a stop point with the sta
 4. Leave the branch as it is. Do not merge, push, or delete it. Offer the commands: `git switch <original-branch>` then `git merge --squash <autoresearch-branch>` to take the result, or `git branch -D <autoresearch-branch>` to drop it.
 5. Next ideas that were too large or risky for the loop.
 
+## Skill Mode: Improving a Skill
+
+Use skill mode when the thing to improve is a wozdev skill (`plugins/<plugin>/skills/<name>/SKILL.md`) that has an `evals/` folder, and the repository has `scripts/skill-eval/Invoke-SkillEval.ps1`. It is the same loop with these fixed answers and overrides, so a change to skill text is held to the same proof as a change to code:
+
+- **Metric:** `pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill <name> -Split train -Runs 3 -Baseline skip`, with pattern `score: [0-9.]+`, higher is better. The runner repeats the runs itself, so use 1 meter run, not 5: its result cache would make further meter runs identical, not independent. The noise floor is `score_delta` under `task` in `evals/noise-floor.json`; if the file is missing or older than the last change to `evals/`, stop and ask the user to measure it (`-Candidate worktree -Baseline worktree -WriteNoiseFloor`) before experimenting.
+- **Stop before spending:** the baseline meter prints `ceiling: true` when the skill already scores 1.0 on every train eval. Then there is nothing to climb on score: end the run in Phase 1 and offer the cost objective below or harder evals. Do not start score experiments against a ceiling, or when the baseline's gap to 1.0 is below the noise floor. Also stop when a meter line reads `stopped: budget`, since a budget-stopped score is incomplete.
+- **Cost objective (make the skill cheaper, same score):** add `-Objective cost` to the metric and the guard. The metric pattern becomes `cost: [0-9.]+`, lower is better, and its noise floor is `cost_delta` (a fraction of the baseline's cost) in `evals/noise-floor.json`. Keep an experiment only if its meter also prints a `score:` no lower than the baseline's minus `score_delta`. The guard then passes only when the candidate's per-eval cost saving beats `cost_delta`, the score holds, and no eval regresses. Good cost ideas cut what the agent reads or does: a shorter body, references loaded only when needed, fewer verification round trips.
+- **Guard (the held-out gate):** `pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill <name> -Split test -Runs 3 -Baseline <start-commit> -Gate`. It passes only when the candidate beats the start commit on evals the loop never climbed on, the skill fired, and no eval regressed. It stops early once the result is decided, and the start-commit arm is cached after its first run, so later guards pay only for the candidate.
+- **In scope:** the skill's `SKILL.md` (description and body) and its `references/`. **Out of scope, always:** the skill's `evals/` folder, `scripts/skill-eval/`, and every other skill. An experiment that touches an eval, a grader, or the noise floor is `out-of-scope`, whatever it scores.
+- **Branch:** `improve/<name>/<n>`, with the next free `<n>`, instead of `autoresearch/<slug>-<date>`. The branch check in Phase 3 step 7 applies to this branch.
+- **One change per run:** the run ends at its first `keep`, so each branch carries exactly one proven change and becomes one PR. Before each discard's `git reset --hard`, tag the experiment commit `cand/<name>/<n>-<experiment>` so promising rejects can seed a later run.
+- **Ideas come from failures:** before each experiment, read the `grade.json` files of the lowest-scoring evals under the last meter's `runs/` folder. Change the skill's instruction behind the most common failed assertion. Never add text that names an eval, its prompt, or its expected output.
+- **Report:** in Phase 4, add the `benchmark.md` from the guard run. Offer to push the branch and open a PR whose body is that file. Do not push, open the PR, or merge without the user's yes.
+
 ## References
 
 | File | Read when |

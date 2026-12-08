@@ -1,0 +1,1174 @@
+<#
+    .SYNOPSIS
+    Benchmarks a wozdev skill against a baseline with repeated headless Claude Code runs, and gates the result.
+
+    .DESCRIPTION
+    Runs every eval of a skill Runs times in each arm: the candidate (by default the skill in the working
+    tree) and the baseline (no skill, or the skill at a git ref). Each run happens in a fresh temp
+    directory outside the repository, with only the eval's prompt and input files. The skill is loaded
+    through --plugin-dir as a throwaway plugin named skill-eval. --setting-sources project keeps the user's
+    installed plugins and settings out of the run. Graders and expected results never enter the run
+    directory.
+
+    Task mode grades each run with the skill's evals/grade.ps1. Trigger mode checks whether the skill
+    was invoked for each query in evals/trigger-evals.json.
+
+    Writes benchmark.json and benchmark.md (mean, stddev, per-eval scores, skill-fired rate, tokens, time,
+    cost) to OutDir, and prints "score: <candidate mean>" as the last line, so the autoresearch meter can
+    read it.
+
+    With -Gate, the candidate passes only when all three hold:
+    - it beats the baseline by more than the noise floor in evals/noise-floor.json;
+    - the skill fired in at least 80% of the candidate's task runs;
+    - no eval's mean score dropped by more than twice the noise floor (one eval is noisier than the mean).
+    The script exits 1 when the gate fails.
+
+    With -WriteNoiseFloor, an A/A run (the candidate and the baseline are the same version) records the
+    noise floor in evals/noise-floor.json. When both arms are the same skill content, only one arm runs
+    and the floor is two standard errors of a difference, estimated from run-to-run variance within each
+    eval. Otherwise it is the larger of the observed gap and two standard errors of the per-eval paired
+    differences. Either way it is at least 0.01.
+
+    Spending is cut in five ways, so a run never pays for an answer it already has:
+    - Rounds: runs go round by round (every eval once in every arm, then again), so the early-stop rules
+      below can act before all repeats are spent.
+    - Saturation: once an eval has scored a perfect 1.0 in its first SaturationRuns runs in an arm, its
+      remaining repeats in that arm are skipped. A perfect eval has no variance left to measure.
+    - Result cache: every graded run is stored under a key made of the skill's content, the eval, the
+      grader, the fixtures, the model, and the mode. Identical runs are reused instead of repeated, so an
+      unchanged baseline costs nothing after the first time, two arms with the same content share runs,
+      and an interrupted benchmark resumes where it stopped.
+    - Decided gate: with -Gate, from round 2 on, the run stops as soon as the pass or fail verdict can no
+      longer change (the gap is more than two standard errors from the noise floor).
+    - Budget: new runs stop once their cost reaches MaxCostUsd. The benchmark is marked incomplete and a
+      gate fails.
+    The summary also prints "ceiling: true" when the candidate scored 1.0 on every eval: the evals can no
+    longer show an improvement, so an improvement loop should stop instead of climbing.
+
+    .PARAMETER Skill
+    The skill folder name under <PluginPath>/skills, such as writing-shell.
+
+    .PARAMETER Mode
+    Task (default) runs evals.json; Trigger runs trigger-evals.json.
+
+    .PARAMETER Split
+    train, test, or all (default). Improvement loops climb on train and gate on test.
+
+    .PARAMETER Runs
+    Repeats per eval per arm, 1 to 20. Default 3.
+
+    .PARAMETER Candidate
+    worktree (default), none, or a git ref (branch, tag, or commit) to read the skill from.
+
+    .PARAMETER Baseline
+    none (default: no skill), skip (no baseline arm), worktree, or a git ref.
+
+    .PARAMETER Id
+    Run only these eval IDs (Task mode) or query indexes (Trigger mode). A comma-separated string works too.
+
+    .PARAMETER OutDir
+    Where benchmark files and per-run artifacts go. Default: a new folder under the system temp directory.
+
+    .PARAMETER Gate
+    Apply the gate and exit 1 when it fails.
+
+    .PARAMETER WriteNoiseFloor
+    Record this run's candidate-vs-baseline gap as the noise floor. Use it on an A/A run.
+
+    .PARAMETER Model
+    Passed to claude --model.
+
+    .PARAMETER TimeoutSeconds
+    Per-run limit, 30 to 7200. Default 600.
+
+    .PARAMETER ClaudePath
+    The claude executable, or a .ps1 stub for testing the harness. Default claude.
+
+    .PARAMETER PluginPath
+    The plugin folder, relative to the repository root. Default plugins/wozdev.
+
+    .PARAMETER SaturationRuns
+    Skip an eval's remaining repeats in an arm once its first SaturationRuns runs all scored 1.0. 0 turns
+    this off. Default 2.
+
+    .PARAMETER MaxCostUsd
+    Stop starting new runs once their total cost reaches this many US dollars. 0 means no limit. Default 25.
+
+    .PARAMETER Objective
+    What the gate rewards. score (default): a higher score. cost: a lower cost per run, the price-weighted
+    token use the CLI reports, while the score holds. With cost, the gate passes when the candidate saves more
+    than the cost noise floor (a fraction, averaged per eval), its score does not drop by more than the score
+    noise floor, no eval regresses, and the skill fires. Raw token totals are reported but not gated on,
+    because cheap cache reads dominate them.
+
+    .PARAMETER NoCache
+    Ignore the result cache: run everything fresh and do not store results.
+
+    .PARAMETER CacheDir
+    Where cached results live. Default: skill-eval/cache under the local application data folder.
+
+    .PARAMETER NoEarlyStop
+    Keep running every round even when the gate verdict is already decided.
+
+    .PARAMETER DryRun
+    List the planned runs and exit without calling claude.
+
+    .EXAMPLE
+    pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -DryRun
+    Shows how many runs a full with-skill vs no-skill benchmark would make.
+
+    .EXAMPLE
+    pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Candidate main -Baseline main -WriteNoiseFloor
+    A/A run that records the noise floor.
+
+    .EXAMPLE
+    pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Baseline main -Gate
+    Gates the working-tree skill against main on the held-out evals.
+
+    .OUTPUTS
+    System.String. Summary lines ending with "score: <value>" (and "gate: pass|fail" with -Gate).
+#>
+#Requires -Version 7.2
+[CmdletBinding()]
+[OutputType([string])]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[a-z0-9][a-z0-9-]*$')]
+    [string]$Skill,
+
+    [ValidateSet('Task', 'Trigger')]
+    [string]$Mode = 'Task',
+
+    [ValidateSet('score', 'cost')]
+    [string]$Objective = 'score',
+
+    [ValidateSet('train', 'test', 'all')]
+    [string]$Split = 'all',
+
+    [ValidateRange(1, 20)]
+    [int]$Runs = 3,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$Candidate = 'worktree',
+
+    [ValidateNotNullOrEmpty()]
+    [string]$Baseline = 'none',
+
+    [string[]]$Id,
+
+    [string]$OutDir,
+
+    [switch]$Gate,
+
+    [switch]$WriteNoiseFloor,
+
+    [string]$Model,
+
+    [ValidateRange(30, 7200)]
+    [int]$TimeoutSeconds = 600,
+
+    [ValidateNotNullOrEmpty()]
+    [string]$ClaudePath = 'claude',
+
+    [ValidateNotNullOrEmpty()]
+    [string]$PluginPath = 'plugins/wozdev',
+
+    [ValidateRange(0, 20)]
+    [int]$SaturationRuns = 2,
+
+    [ValidateRange(0, 10000)]
+    [double]$MaxCostUsd = 25,
+
+    [switch]$NoCache,
+
+    [string]$CacheDir,
+
+    [switch]$NoEarlyStop,
+
+    [switch]$DryRun
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$InformationPreference = 'Continue'
+
+$TaskTools = @('Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'Bash(shfmt:*)', 'Bash(shellcheck:*)', 'Bash(bash -n:*)', 'Bash(sh -n:*)', 'Bash(dash -n:*)', 'Bash(chmod:*)')
+$DefaultNoiseFloor = 0.05
+$MinimumNoiseFloor = 0.01
+# Cost floors are fractions of the baseline's cost per run: 0.10 is a 10% saving.
+$DefaultCostFloor = 0.10
+$MinimumCostFloor = 0.02
+$MinimumFiredRate = 0.8
+# Bump when a change to this script would make old cached results incomparable.
+$HarnessVersion = 2
+
+function Get-ContentHash {
+    <# SHA-256 over the relative paths and bytes of the given files and folders, ignoring ExcludeName folders. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [string[]]$Path = @(),
+
+        [string[]]$Text = @(),
+
+        [string[]]$ExcludeName = @()
+    )
+
+    $Builder = [System.Text.StringBuilder]::new()
+    foreach ($Item in $Text) {
+        $null = $Builder.Append($Item).Append("`n")
+    }
+    foreach ($Root in $Path) {
+        if (Test-Path -LiteralPath $Root -PathType Leaf) {
+            $Files = @(Get-Item -LiteralPath $Root)
+            $Base = Split-Path -Path $Root -Parent
+        }
+        else {
+            $Files = @(Get-ChildItem -LiteralPath $Root -File -Recurse -Force | Where-Object {
+                    $Relative = [System.IO.Path]::GetRelativePath($Root, $_.FullName) -replace '\\', '/'
+                    -not ($ExcludeName | Where-Object { $Relative -like ('{0}/*' -f $_) })
+                })
+            $Base = $Root
+        }
+        foreach ($File in ($Files | Sort-Object -Property FullName)) {
+            $Relative = [System.IO.Path]::GetRelativePath($Base, $File.FullName) -replace '\\', '/'
+            $null = $Builder.Append($Relative).Append(':').Append((Get-FileHash -LiteralPath $File.FullName).Hash).Append("`n")
+        }
+    }
+    $Bytes = [System.Text.Encoding]::UTF8.GetBytes($Builder.ToString())
+    [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+}
+
+function Read-CacheRecord {
+    <# Returns the cached run records for a key, oldest first. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [string]$Directory,
+
+        [Parameter(Mandatory)]
+        [string]$Key
+    )
+
+    if (-not $Directory) {
+        return
+    }
+    $File = Join-Path -Path $Directory -ChildPath ('{0}.jsonl' -f $Key)
+    if (Test-Path -LiteralPath $File) {
+        foreach ($Line in [System.IO.File]::ReadAllLines($File)) {
+            if ($Line.Trim()) {
+                $Line | ConvertFrom-Json
+            }
+        }
+    }
+}
+
+function Add-CacheRecord {
+    <# Appends one run record to the cache file for a key. #>
+    [CmdletBinding()]
+    param(
+        [string]$Directory,
+
+        [Parameter(Mandatory)]
+        [string]$Key,
+
+        [Parameter(Mandatory)]
+        [pscustomobject]$Record
+    )
+
+    if (-not $Directory) {
+        return
+    }
+    $File = Join-Path -Path $Directory -ChildPath ('{0}.jsonl' -f $Key)
+    [System.IO.File]::AppendAllText($File, ($Record | ConvertTo-Json -Compress) + "`n")
+}
+
+function Get-GateDecision {
+    <# Returns pass or fail once the verdict cannot change with more runs, otherwise $null. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [object[]]$Record = @(),
+
+        [Parameter(Mandatory)]
+        [double]$Floor,
+
+        [ValidateSet('score', 'cost')]
+        [string]$Objective = 'score',
+
+        # The score floor, used with -Objective cost to check that the score holds.
+        [double]$ScoreFloor = $Floor
+    )
+
+    $Gains = [System.Collections.Generic.List[double]]::new()
+    $ScoreDeltas = [System.Collections.Generic.List[double]]::new()
+    foreach ($Group in ($Record | Group-Object -Property item)) {
+        $CandidateRuns = @($Group.Group | Where-Object { $_.arm -eq 'candidate' })
+        $BaselineRuns = @($Group.Group | Where-Object { $_.arm -eq 'baseline' })
+        if (-not ($CandidateRuns.Count -and $BaselineRuns.Count)) {
+            continue
+        }
+        $ScoreDeltas.Add(($CandidateRuns.score | Measure-Object -Average).Average - ($BaselineRuns.score | Measure-Object -Average).Average)
+        if ($Objective -eq 'cost') {
+            $BaselineCost = ($BaselineRuns.cost | Measure-Object -Average).Average
+            if ($BaselineCost -gt 0) {
+                $Gains.Add(($BaselineCost - ($CandidateRuns.cost | Measure-Object -Average).Average) / $BaselineCost)
+            }
+        }
+        else {
+            $Gains.Add($ScoreDeltas[-1])
+        }
+    }
+    if ($Gains.Count -lt 2) {
+        return
+    }
+    $Stat = Get-Stat -Value $Gains.ToArray()
+    $StandardError = $Stat.stddev / [math]::Sqrt($Stat.n)
+    $NoRegression = ($ScoreDeltas | Measure-Object -Minimum).Minimum -ge -2 * $ScoreFloor
+    if ($Stat.mean + (2 * $StandardError) -le $Floor) {
+        'fail'
+    }
+    elseif ($Objective -eq 'cost' -and ($ScoreDeltas | Measure-Object -Average).Average -lt -2 * $ScoreFloor) {
+        # A clear score drop fails a cost gate however much it saves.
+        'fail'
+    }
+    elseif ($Stat.mean - (2 * $StandardError) -gt $Floor -and $NoRegression) {
+        'pass'
+    }
+}
+
+function Get-CostSaving {
+    <# Per-eval fractional cost saving of the candidate over the baseline, as a stat (mean over evals). #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$CandidateSummary,
+
+        [Parameter(Mandatory)]
+        [object]$BaselineSummary
+    )
+
+    $Savings = foreach ($Key in $BaselineSummary.per_item_cost.Keys) {
+        $BaselineCost = $BaselineSummary.per_item_cost[$Key].mean
+        if ($CandidateSummary.per_item_cost.Contains($Key) -and $BaselineCost -gt 0) {
+            ($BaselineCost - $CandidateSummary.per_item_cost[$Key].mean) / $BaselineCost
+        }
+    }
+    Get-Stat -Value ([double[]]@($Savings))
+}
+
+function Get-Stat {
+    <# Mean, sample standard deviation, and count of a set of numbers. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [double[]]$Value = @()
+    )
+
+    $Count = $Value.Count
+    $Mean = 0.0
+    $StdDev = 0.0
+    if ($Count -gt 0) {
+        $Mean = ($Value | Measure-Object -Average).Average
+    }
+    if ($Count -gt 1) {
+        $SumSquares = 0.0
+        foreach ($Item in $Value) {
+            $SumSquares += [math]::Pow($Item - $Mean, 2)
+        }
+        $StdDev = [math]::Sqrt($SumSquares / ($Count - 1))
+    }
+    [pscustomobject]@{
+        mean   = [math]::Round($Mean, 4)
+        stddev = [math]::Round($StdDev, 4)
+        n      = $Count
+    }
+}
+
+function Resolve-SkillSource {
+    <# Returns a folder holding the skill for an arm spec, or $null for none. Git refs are extracted to Scratch. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Spec,
+
+        [Parameter(Mandatory)]
+        [string]$RepoRoot,
+
+        [Parameter(Mandatory)]
+        [string]$SkillRelative,
+
+        [Parameter(Mandatory)]
+        [string]$Scratch
+    )
+
+    if ($Spec -eq 'none') {
+        return
+    }
+    if ($Spec -eq 'worktree') {
+        Join-Path -Path $RepoRoot -ChildPath $SkillRelative
+        return
+    }
+
+    $null = & git -C $RepoRoot rev-parse --verify --quiet ('{0}^{{commit}}' -f $Spec)
+    if ($LASTEXITCODE -ne 0) {
+        throw ('"{0}" is not none, skip, worktree, or a git ref in this repository.' -f $Spec)
+    }
+    $Target = Join-Path -Path $Scratch -ChildPath ('ref-{0}' -f [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $Target
+    $Archive = Join-Path -Path $Target -ChildPath 'skill.tar'
+    & git -C $RepoRoot archive --format=tar -o $Archive $Spec -- $SkillRelative
+    if ($LASTEXITCODE -ne 0) {
+        throw ('git archive failed for {0} at {1}.' -f $SkillRelative, $Spec)
+    }
+    # GNU tar from Git Bash reads "C:" as a remote host, so prefer the Windows tar when it exists.
+    $TarPath = 'tar'
+    if ($env:SystemRoot -and (Test-Path -LiteralPath (Join-Path -Path $env:SystemRoot -ChildPath 'System32\tar.exe'))) {
+        $TarPath = Join-Path -Path $env:SystemRoot -ChildPath 'System32\tar.exe'
+    }
+    & $TarPath -xf $Archive -C $Target
+    if ($LASTEXITCODE -ne 0) {
+        throw ('Could not extract {0}.' -f $Archive)
+    }
+    Join-Path -Path $Target -ChildPath $SkillRelative
+}
+
+function New-RunWorkspace {
+    <# Creates a temp run folder with work/ (the agent's cwd) and, when a skill is given, a one-skill plugin. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [string]$SkillSource,
+
+        [Parameter(Mandatory)]
+        [string]$SkillName,
+
+        [string[]]$InputFile = @()
+    )
+
+    $Root = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-{0}' -f [guid]::NewGuid().ToString('N'))
+    $Work = Join-Path -Path $Root -ChildPath 'work'
+    $null = New-Item -ItemType Directory -Path $Work -Force
+    foreach ($File in $InputFile) {
+        Copy-Item -LiteralPath $File -Destination $Work
+    }
+
+    $PluginDir = $null
+    if ($SkillSource) {
+        $PluginDir = Join-Path -Path $Root -ChildPath 'plugin'
+        $ManifestDir = Join-Path -Path $PluginDir -ChildPath '.claude-plugin'
+        $SkillTarget = Join-Path -Path $PluginDir -ChildPath ('skills/{0}' -f $SkillName)
+        $null = New-Item -ItemType Directory -Path $ManifestDir -Force
+        $null = New-Item -ItemType Directory -Path $SkillTarget -Force
+        $Manifest = [ordered]@{ name = 'skill-eval'; version = '0.0.0'; description = 'Throwaway plugin for skill evals' }
+        $Manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path -Path $ManifestDir -ChildPath 'plugin.json')
+        Get-ChildItem -LiteralPath $SkillSource -Force | Where-Object { $_.Name -ne 'evals' } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $SkillTarget -Recurse
+        }
+    }
+
+    [pscustomobject]@{
+        Root      = $Root
+        Work      = $Work
+        PluginDir = $PluginDir
+    }
+}
+
+function Invoke-ClaudeRun {
+    <# Runs claude headless in WorkDir, saves the stream-json transcript, and stops it at the timeout. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Executable,
+
+        [Parameter(Mandatory)]
+        [string]$WorkDir,
+
+        [Parameter(Mandatory)]
+        [string]$Prompt,
+
+        [string]$PluginDir,
+
+        [Parameter(Mandatory)]
+        [string[]]$AllowedTool,
+
+        [int]$MaxTurns = 30,
+
+        [string]$ModelName,
+
+        [Parameter(Mandatory)]
+        [string]$TranscriptPath,
+
+        [Parameter(Mandatory)]
+        [int]$Timeout
+    )
+
+    $StartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $StartInfo.WorkingDirectory = $WorkDir
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+    $StartInfo.RedirectStandardInput = $true
+
+    if ($Executable -like '*.ps1') {
+        $StartInfo.FileName = (Get-Process -Id $PID).Path
+        foreach ($Item in @('-NoProfile', '-File', $Executable)) {
+            $StartInfo.ArgumentList.Add($Item)
+        }
+    }
+    else {
+        $StartInfo.FileName = $Executable
+    }
+
+    $ClaudeArgs = [System.Collections.Generic.List[string]]::new()
+    foreach ($Item in @('-p', $Prompt, '--output-format', 'stream-json', '--verbose', '--setting-sources', 'project', '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'acceptEdits', '--max-turns', [string]$MaxTurns)) {
+        $ClaudeArgs.Add($Item)
+    }
+    $ClaudeArgs.Add('--allowedTools')
+    foreach ($Tool in $AllowedTool) {
+        $ClaudeArgs.Add($Tool)
+    }
+    if ($PluginDir) {
+        $ClaudeArgs.Add('--plugin-dir')
+        $ClaudeArgs.Add($PluginDir)
+    }
+    if ($ModelName) {
+        $ClaudeArgs.Add('--model')
+        $ClaudeArgs.Add($ModelName)
+    }
+    foreach ($Item in $ClaudeArgs) {
+        $StartInfo.ArgumentList.Add($Item)
+    }
+
+    $Watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $Process = [System.Diagnostics.Process]::Start($StartInfo)
+    $Process.StandardInput.Close()
+    $StdOut = $Process.StandardOutput.ReadToEndAsync()
+    $StdErr = $Process.StandardError.ReadToEndAsync()
+    $TimedOut = -not $Process.WaitForExit($Timeout * 1000)
+    if ($TimedOut) {
+        $Process.Kill($true)
+        $Process.WaitForExit()
+    }
+    $Watch.Stop()
+
+    Set-Content -LiteralPath $TranscriptPath -Value $StdOut.Result -NoNewline
+    [pscustomobject]@{
+        ExitCode = if ($TimedOut) { -1 } else { $Process.ExitCode }
+        TimedOut = $TimedOut
+        Seconds  = [math]::Round($Watch.Elapsed.TotalSeconds, 1)
+        StdErr   = $StdErr.Result
+    }
+}
+
+function Read-Transcript {
+    <# Pulls the result record, token use, cost, and whether the skill was invoked from a stream-json transcript. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [string]$SkillName
+    )
+
+    $Raw = [System.IO.File]::ReadAllText($Path)
+    $FiredPattern = ('"name"\s*:\s*"Skill"\s*,\s*"input"\s*:\s*\{{[^}}]*"(?:[a-z0-9-]+:)?{0}"' -f [regex]::Escape($SkillName))
+    $Fired = [regex]::IsMatch($Raw, $FiredPattern)
+
+    $Result = $null
+    foreach ($Line in ($Raw -split "`n")) {
+        if ($Line -match '^\s*\{.*"type"\s*:\s*"result"') {
+            $Result = $Line | ConvertFrom-Json
+        }
+    }
+
+    $Tokens = 0
+    $Usage = [ordered]@{ input_tokens = [int64]0; output_tokens = [int64]0; cache_creation_input_tokens = [int64]0; cache_read_input_tokens = [int64]0 }
+    $Cost = 0.0
+    $ErrorText = ''
+    if ($Result) {
+        if ($Result.PSObject.Properties['usage'] -and $Result.usage) {
+            foreach ($Field in @($Usage.Keys)) {
+                if ($Result.usage.PSObject.Properties[$Field]) {
+                    $Usage[$Field] = [int64]$Result.usage.$Field
+                    $Tokens += $Usage[$Field]
+                }
+            }
+        }
+        if ($Result.PSObject.Properties['total_cost_usd']) {
+            $Cost = [double]$Result.total_cost_usd
+        }
+        if ($Result.PSObject.Properties['is_error'] -and $Result.is_error) {
+            $ErrorText = [string]$Result.result
+        }
+    }
+
+    [pscustomobject]@{
+        Fired     = $Fired
+        Tokens    = $Tokens
+        Usage     = $Usage
+        Cost      = $Cost
+        HasResult = [bool]$Result
+        ErrorText = $ErrorText
+    }
+}
+
+function Get-ArmSummary {
+    <# Aggregates one arm's run records into overall and per-item statistics. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [Parameter(Mandatory)]
+        [string]$Spec,
+
+        [object[]]$Record = @()
+    )
+
+    $PerItem = [ordered]@{}
+    $PerItemCost = [ordered]@{}
+    foreach ($Group in ($Record | Group-Object -Property item)) {
+        $PerItem[$Group.Name] = Get-Stat -Value ([double[]]@($Group.Group.score))
+        $PerItemCost[$Group.Name] = Get-Stat -Value ([double[]]@($Group.Group.cost))
+    }
+    $FiredCount = @($Record | Where-Object { $_.fired }).Count
+    # Runs cached before the token breakdown was recorded carry only the total.
+    $Broken = @($Record | Where-Object { $_.PSObject.Properties['output_tokens'] })
+    $Breakdown = [ordered]@{ runs = $Broken.Count }
+    foreach ($Field in @('input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')) {
+        $Breakdown[$Field] = if ($Broken.Count) { [math]::Round(($Broken.$Field | Measure-Object -Average).Average) } else { $null }
+    }
+
+    [pscustomobject]@{
+        arm           = $Name
+        spec          = $Spec
+        score         = Get-Stat -Value ([double[]]@($Record.score))
+        fired_rate    = if ($Record.Count) { [math]::Round($FiredCount / $Record.Count, 4) } else { 0 }
+        tokens        = Get-Stat -Value ([double[]]@($Record.tokens))
+        token_types   = $Breakdown
+        seconds       = Get-Stat -Value ([double[]]@($Record.seconds))
+        cost_usd      = [math]::Round((($Record.cost | Measure-Object -Sum).Sum), 4)
+        cost_per_run  = Get-Stat -Value ([double[]]@($Record.cost))
+        per_item      = $PerItem
+        per_item_cost = $PerItemCost
+    }
+}
+
+# --- Setup -------------------------------------------------------------------------------------------
+
+$RepoRoot = (& git rev-parse --show-toplevel).Trim()
+if ($LASTEXITCODE -ne 0) {
+    throw 'Run this from inside the wozdev repository.'
+}
+$SkillRelative = ('{0}/skills/{1}' -f $PluginPath.TrimEnd('/'), $Skill)
+$SkillDir = Join-Path -Path $RepoRoot -ChildPath $SkillRelative
+$EvalsDir = Join-Path -Path $SkillDir -ChildPath 'evals'
+if (-not (Test-Path -LiteralPath $EvalsDir -PathType Container)) {
+    throw ('No evals folder for {0} at {1}.' -f $Skill, $EvalsDir)
+}
+
+# pwsh -File passes "a,b" as one string, so accept comma-separated IDs too.
+$Id = @($Id | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
+if ($Mode -eq 'Trigger' -and $Baseline -eq 'none') {
+    Write-Information -MessageData 'Trigger mode: a no-skill baseline can never fire, so the baseline arm is skipped.'
+    $Baseline = 'skip'
+}
+if ($Objective -eq 'cost' -and $Mode -ne 'Task') {
+    throw '-Objective cost applies to Task mode only; trigger runs are one turn and cost almost nothing.'
+}
+if (($Gate -or $WriteNoiseFloor) -and $Baseline -eq 'skip') {
+    throw '-Gate and -WriteNoiseFloor need a baseline arm; set -Baseline to none, worktree, or a git ref.'
+}
+
+$Items = [System.Collections.Generic.List[pscustomobject]]::new()
+if ($Mode -eq 'Task') {
+    $Spec = Get-Content -LiteralPath (Join-Path -Path $EvalsDir -ChildPath 'evals.json') -Raw | ConvertFrom-Json
+    $Grader = Join-Path -Path $EvalsDir -ChildPath $Spec.grader
+    foreach ($Eval in $Spec.evals) {
+        if ($Split -ne 'all' -and $Eval.split -ne $Split) {
+            continue
+        }
+        if ($Id -and $Id -notcontains $Eval.id) {
+            continue
+        }
+        $InputFiles = foreach ($File in $Eval.files) {
+            Join-Path -Path $EvalsDir -ChildPath $File
+        }
+        $Items.Add([pscustomobject]@{
+                Key          = $Eval.id
+                Prompt       = $Eval.prompt
+                Files        = @($InputFiles)
+                Eval         = $Eval
+                ShouldFire   = $null
+            })
+    }
+}
+else {
+    $Spec = Get-Content -LiteralPath (Join-Path -Path $EvalsDir -ChildPath 'trigger-evals.json') -Raw | ConvertFrom-Json
+    $Index = 0
+    foreach ($Query in $Spec.queries) {
+        $Index++
+        if ($Split -ne 'all' -and $Query.split -ne $Split) {
+            continue
+        }
+        if ($Id -and $Id -notcontains [string]$Index) {
+            continue
+        }
+        $Items.Add([pscustomobject]@{
+                Key          = ('q{0:d2}' -f $Index)
+                Prompt       = $Query.query
+                Files        = @()
+                Eval         = $null
+                ShouldFire   = [bool]$Query.should_trigger
+            })
+    }
+}
+if ($Items.Count -eq 0) {
+    throw ('No evals match split "{0}"{1}.' -f $Split, $(if ($Id) { ' and the given IDs' } else { '' }))
+}
+
+
+# What every item's results depend on besides the skill: the grader and the fixture files.
+$HarnessFiles = @(Get-ChildItem -LiteralPath $EvalsDir -File | Where-Object { $_.Name -notlike '*.json' -or $_.Name -eq 'evals.json' } | ForEach-Object FullName)
+$FilesDir = Join-Path -Path $EvalsDir -ChildPath 'files'
+if (Test-Path -LiteralPath $FilesDir) {
+    $HarnessFiles += $FilesDir
+}
+$HarnessHash = Get-ContentHash -Path $HarnessFiles
+foreach ($Item in $Items) {
+    $Definition = if ($Item.Eval) { $Item.Eval | ConvertTo-Json -Depth 10 -Compress } else { '{0}|{1}' -f $Item.Prompt, $Item.ShouldFire }
+    $Item | Add-Member -NotePropertyName Hash -NotePropertyValue (Get-ContentHash -Text @($Definition, $HarnessHash))
+}
+
+$Scratch = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-src-{0}' -f [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $Scratch
+
+$Arms = [System.Collections.Generic.List[pscustomobject]]::new()
+try {
+    $ArmSpecs = @([pscustomobject]@{ Name = 'candidate'; Spec = $Candidate })
+    if ($Baseline -ne 'skip') {
+        $ArmSpecs += [pscustomobject]@{ Name = 'baseline'; Spec = $Baseline }
+    }
+    foreach ($ArmSpec in $ArmSpecs) {
+        $Source = Resolve-SkillSource -Spec $ArmSpec.Spec -RepoRoot $RepoRoot -SkillRelative $SkillRelative -Scratch $Scratch
+        $SkillHash = if ($Source) { Get-ContentHash -Path @($Source) -ExcludeName @('evals') } else { 'none' }
+        $Arms.Add([pscustomobject]@{ Name = $ArmSpec.Name; Spec = $ArmSpec.Spec; Source = $Source; SkillHash = $SkillHash })
+    }
+
+    $SameContent = ($Arms.Count -eq 2 -and $Arms[0].SkillHash -eq $Arms[1].SkillHash)
+    $ModelKey = if ($Model) { $Model } else { 'default' }
+    $UseCache = -not $NoCache
+    if ($UseCache) {
+        if (-not $CacheDir) {
+            $CacheDir = Join-Path -Path ([System.Environment]::GetFolderPath('LocalApplicationData')) -ChildPath 'skill-eval/cache'
+        }
+        $null = New-Item -ItemType Directory -Path $CacheDir -Force
+    }
+    else {
+        $CacheDir = $null
+    }
+
+    $PlannedRuns = $Items.Count * $Runs * $(if ($SameContent) { 1 } else { $Arms.Count })
+    $ArmText = ($Arms | ForEach-Object { '{0}={1}' -f $_.Name, $_.Spec }) -join ', '
+    Write-Information -MessageData ('{0} mode, split {1}: {2} items x {3} runs, arms {4}. At most {5} claude runs.' -f $Mode, $Split, $Items.Count, $Runs, $ArmText, $PlannedRuns)
+    if ($SameContent) {
+        Write-Information -MessageData 'Both arms are the same skill content, so they share one set of runs.'
+    }
+    $Limits = @(
+        $(if ($SaturationRuns -gt 0) { 'skip repeats after {0} perfect runs' -f $SaturationRuns } else { 'no saturation skip' })
+        $(if ($UseCache) { 'reuse cached results' } else { 'no cache' })
+        $(if ($Gate -and -not $NoEarlyStop) { 'stop when the gate is decided' })
+        $(if ($MaxCostUsd -gt 0) { 'budget ${0}' -f $MaxCostUsd } else { 'no budget limit' })
+    ) | Where-Object { $_ }
+    Write-Information -MessageData ('Early stop: {0}.' -f ($Limits -join ', '))
+    if ($DryRun) {
+        $Items | ForEach-Object { Write-Information -MessageData ('  {0}: {1}' -f $_.Key, $_.Prompt) }
+        return
+    }
+
+    $Executable = $ClaudePath
+    if ($ClaudePath -notlike '*.ps1') {
+        $Command = Get-Command -Name $ClaudePath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $Command) {
+            throw ('claude executable "{0}" not found.' -f $ClaudePath)
+        }
+        $Executable = $Command.Source
+    }
+    if (-not $OutDir) {
+        $OutDir = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-{0}-{1}' -f $Skill, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    }
+    $null = New-Item -ItemType Directory -Path $OutDir -Force
+
+    $NoiseFile = Join-Path -Path $EvalsDir -ChildPath 'noise-floor.json'
+    $NoiseKey = $Mode.ToLowerInvariant()
+    $NoiseFloor = $DefaultNoiseFloor
+    $NoiseSource = 'default'
+    $CostFloor = $DefaultCostFloor
+    $CostSource = 'default'
+    if (Test-Path -LiteralPath $NoiseFile) {
+        $NoiseData = Get-Content -LiteralPath $NoiseFile -Raw | ConvertFrom-Json
+        if ($NoiseData.PSObject.Properties[$NoiseKey]) {
+            $NoiseFloor = [double]$NoiseData.$NoiseKey.score_delta
+            $NoiseSource = 'evals/noise-floor.json'
+            if ($NoiseData.$NoiseKey.PSObject.Properties['cost_delta']) {
+                $CostFloor = [double]$NoiseData.$NoiseKey.cost_delta
+                $CostSource = 'evals/noise-floor.json'
+            }
+        }
+    }
+    $GateFloor = if ($Objective -eq 'cost') { $CostFloor } else { $NoiseFloor }
+
+    # --- Runs ----------------------------------------------------------------------------------------
+
+    $Records = [System.Collections.Generic.List[pscustomobject]]::new()
+    $Store = @{}
+    $NewRuns = 0
+    $CachedRuns = 0
+    $SkippedRuns = 0
+    $SpentUsd = 0.0
+    $StopReason = ''
+
+    :Rounds for ($Round = 1; $Round -le $Runs; $Round++) {
+        foreach ($Item in $Items) {
+            $SharedRecord = $null
+            foreach ($Arm in $Arms) {
+                $Key = Get-ContentHash -Text @([string]$HarnessVersion, $Mode, $ModelKey, $Arm.SkillHash, $Item.Hash)
+                $StoreKey = '{0}|{1}' -f $Arm.Name, $Item.Key
+                if (-not $Store.ContainsKey($StoreKey)) {
+                    $Store[$StoreKey] = [System.Collections.Generic.List[double]]::new()
+                }
+                $Scores = $Store[$StoreKey]
+
+                if ($SaturationRuns -gt 0 -and $Scores.Count -ge $SaturationRuns -and -not ($Scores | Select-Object -First $SaturationRuns | Where-Object { $_ -lt 1 })) {
+                    $SkippedRuns++
+                    continue
+                }
+
+                if ($SameContent -and $Arm.Name -eq 'baseline' -and $SharedRecord) {
+                    $Record = $SharedRecord.PSObject.Copy()
+                    $Record.arm = 'baseline'
+                    $Record.source = 'shared'
+                    $Records.Add($Record)
+                    $Scores.Add($Record.score)
+                    continue
+                }
+
+                $Cached = @(Read-CacheRecord -Directory $CacheDir -Key $Key)
+                if ($Cached.Count -ge $Round) {
+                    $Hit = $Cached[$Round - 1]
+                    $Record = [pscustomobject]@{
+                        arm = $Arm.Name; item = $Item.Key; run = $Round; score = [double]$Hit.score; fired = [bool]$Hit.fired
+                        tokens = [int64]$Hit.tokens; cost = [double]$Hit.cost; seconds = [double]$Hit.seconds; timed_out = [bool]$Hit.timed_out; source = 'cache'
+                    }
+                    foreach ($Field in @('input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')) {
+                        if ($Hit.PSObject.Properties[$Field]) {
+                            $Record | Add-Member -NotePropertyName $Field -NotePropertyValue ([int64]$Hit.$Field)
+                        }
+                    }
+                    $CachedRuns++
+                }
+                else {
+                    if ($MaxCostUsd -gt 0 -and $SpentUsd -ge $MaxCostUsd) {
+                        $StopReason = ('budget of ${0} reached' -f $MaxCostUsd)
+                        break Rounds
+                    }
+                    $ArtifactDir = Join-Path -Path $OutDir -ChildPath ('runs/{0}/{1}/run-{2}' -f $Arm.Name, $Item.Key, $Round)
+                    $null = New-Item -ItemType Directory -Path $ArtifactDir -Force
+                    $Workspace = New-RunWorkspace -SkillSource $Arm.Source -SkillName $Skill -InputFile $Item.Files
+                    try {
+                        $TranscriptPath = Join-Path -Path $ArtifactDir -ChildPath 'transcript.jsonl'
+                        $RunParams = @{
+                            Executable     = $Executable
+                            WorkDir        = $Workspace.Work
+                            Prompt         = $Item.Prompt
+                            PluginDir      = $Workspace.PluginDir
+                            AllowedTool    = if ($Mode -eq 'Task') { $TaskTools } else { @('Skill') }
+                            MaxTurns       = if ($Mode -eq 'Task') { 30 } else { 1 }
+                            ModelName      = $Model
+                            TranscriptPath = $TranscriptPath
+                            Timeout        = $TimeoutSeconds
+                        }
+                        $Run = Invoke-ClaudeRun @RunParams
+                        $Transcript = Read-Transcript -Path $TranscriptPath -SkillName $Skill
+                        if ($Transcript.ErrorText -match 'authenticat|log ?in|OAuth|API key') {
+                            throw ('claude is not signed in ({0}). Run claude auth login, then retry; finished runs are cached.' -f $Transcript.ErrorText)
+                        }
+                        if (-not $Transcript.HasResult -and -not $Run.TimedOut) {
+                            Write-Warning -Message ('{0} {1} run {2} produced no result record (exit {3}): {4}' -f $Arm.Name, $Item.Key, $Round, $Run.ExitCode, $Run.StdErr.Trim())
+                        }
+
+                        if ($Mode -eq 'Task') {
+                            $GradeJson = & (Get-Process -Id $PID).Path -NoProfile -File $Grader -WorkDir $Workspace.Work -EvalJson ($Item.Eval | ConvertTo-Json -Depth 10 -Compress)
+                            if ($LASTEXITCODE -ne 0) {
+                                throw ('Grader failed for {0}.' -f $Item.Key)
+                            }
+                            Set-Content -LiteralPath (Join-Path -Path $ArtifactDir -ChildPath 'grade.json') -Value $GradeJson
+                            $Score = [double]($GradeJson | ConvertFrom-Json).score
+                            $OutputFile = Join-Path -Path $Workspace.Work -ChildPath $Item.Eval.output
+                            if (Test-Path -LiteralPath $OutputFile) {
+                                Copy-Item -LiteralPath $OutputFile -Destination $ArtifactDir
+                            }
+                        }
+                        else {
+                            $Score = if ($Transcript.Fired -eq $Item.ShouldFire) { 1.0 } else { 0.0 }
+                        }
+                    }
+                    finally {
+                        Remove-Item -LiteralPath $Workspace.Root -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+
+                    $Record = [pscustomobject]@{
+                        arm = $Arm.Name; item = $Item.Key; run = $Round; score = $Score; fired = $Transcript.Fired
+                        tokens = $Transcript.Tokens; cost = $Transcript.Cost; seconds = $Run.Seconds; timed_out = $Run.TimedOut; source = 'new'
+                    }
+                    foreach ($Field in $Transcript.Usage.Keys) {
+                        $Record | Add-Member -NotePropertyName $Field -NotePropertyValue $Transcript.Usage[$Field]
+                    }
+                    # A run that never produced a result says nothing about the skill, so it is not cached.
+                    if ($Transcript.HasResult) {
+                        Add-CacheRecord -Directory $CacheDir -Key $Key -Record $Record
+                    }
+                    $NewRuns++
+                    $SpentUsd += $Transcript.Cost
+                }
+
+                $Records.Add($Record)
+                $Scores.Add($Record.score)
+                if ($SameContent -and $Arm.Name -eq 'candidate') {
+                    $SharedRecord = $Record
+                }
+                Write-Information -MessageData ('[round {0}] {1} {2}: score {3}, fired {4}, {5}s, ${6:n2} ({7})' -f $Round, $Arm.Name, $Item.Key, $Record.score, $Record.fired, $Record.seconds, $Record.cost, $Record.source)
+            }
+        }
+
+        if ($Gate -and -not $NoEarlyStop -and -not $SameContent -and $Round -ge 2 -and $Round -lt $Runs) {
+            $Decision = Get-GateDecision -Record $Records -Floor $GateFloor -Objective $Objective -ScoreFloor $NoiseFloor
+            if ($Decision) {
+                $StopReason = ('gate decided ({0}) after round {1}' -f $Decision, $Round)
+                break Rounds
+            }
+        }
+    }
+}
+finally {
+    Remove-Item -LiteralPath $Scratch -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if ($Records.Count -eq 0) {
+    throw ('No runs finished: {0}' -f $(if ($StopReason) { $StopReason } else { 'unknown reason' }))
+}
+
+# --- Aggregate, gate, report -------------------------------------------------------------------------
+
+$Summaries = foreach ($Arm in $Arms) {
+    Get-ArmSummary -Name $Arm.Name -Spec $Arm.Spec -Record @($Records | Where-Object { $_.arm -eq $Arm.Name })
+}
+$CandidateSummary = $Summaries | Where-Object { $_.arm -eq 'candidate' }
+$BaselineSummary = $Summaries | Where-Object { $_.arm -eq 'baseline' }
+$Incomplete = $StopReason -like 'budget*'
+# A ceiling claim needs every item measured: an incomplete run proves nothing about the ones it skipped.
+$Ceiling = (-not $Incomplete) -and ($CandidateSummary.per_item.Count -eq $Items.Count) -and (@($CandidateSummary.per_item.Values | Where-Object { $_.mean -lt 1 }).Count -eq 0)
+
+$Delta = $null
+$Saving = $null
+$GateResult = $null
+if ($BaselineSummary) {
+    $Delta = [math]::Round($CandidateSummary.score.mean - $BaselineSummary.score.mean, 4)
+    if ($Mode -eq 'Task') {
+        $Saving = Get-CostSaving -CandidateSummary $CandidateSummary -BaselineSummary $BaselineSummary
+    }
+
+    $Reasons = [System.Collections.Generic.List[string]]::new()
+    if ($Incomplete) {
+        $Reasons.Add(('incomplete: {0} before the result was decided' -f $StopReason))
+    }
+    if ($Objective -eq 'cost') {
+        if ($Saving.mean -le $CostFloor) {
+            $Reasons.Add(('cost saving {0:p1} is not above the cost noise floor {1:p1} ({2})' -f $Saving.mean, $CostFloor, $CostSource))
+        }
+        if ($Delta -lt -$NoiseFloor) {
+            $Reasons.Add(('score dropped {0}, more than the noise floor {1} ({2})' -f $Delta, $NoiseFloor, $NoiseSource))
+        }
+    }
+    elseif ($Delta -le $NoiseFloor) {
+        $Reasons.Add(('gain {0} is not above the noise floor {1} ({2})' -f $Delta, $NoiseFloor, $NoiseSource))
+    }
+    if ($Mode -eq 'Task' -and $Candidate -ne 'none' -and $CandidateSummary.fired_rate -lt $MinimumFiredRate) {
+        $Reasons.Add(('skill fired in {0} of candidate runs, below {1}' -f $CandidateSummary.fired_rate, $MinimumFiredRate))
+    }
+    $Regressions = foreach ($Key in $BaselineSummary.per_item.Keys) {
+        if (-not $CandidateSummary.per_item.Contains($Key)) {
+            continue
+        }
+        $Drop = $BaselineSummary.per_item[$Key].mean - $CandidateSummary.per_item[$Key].mean
+        if ($Drop -gt (2 * $NoiseFloor) + 1e-9) {
+            ('{0} dropped {1}' -f $Key, [math]::Round($Drop, 4))
+        }
+    }
+    if ($Regressions) {
+        $Reasons.Add(('regressions: {0}' -f ($Regressions -join '; ')))
+    }
+    $GateResult = [pscustomobject]@{
+        passed      = ($Reasons.Count -eq 0)
+        objective   = $Objective
+        noise_floor = $NoiseFloor
+        cost_floor  = $CostFloor
+        source      = $NoiseSource
+        reasons     = @($Reasons)
+    }
+}
+
+if ($WriteNoiseFloor) {
+    if ($Incomplete) {
+        throw ('Not writing a noise floor from an incomplete run ({0}).' -f $StopReason)
+    }
+    if ($SameContent) {
+        # One arm ran; estimate the spread of a difference of two arms from the run-to-run variance per eval.
+        # Cost uses each eval's relative spread (stddev / mean), because the floor is a fractional saving.
+        $VarianceSum = 0.0
+        $CostVarianceSum = 0.0
+        foreach ($Key in $CandidateSummary.per_item.Keys) {
+            $Stat = $CandidateSummary.per_item[$Key]
+            $CostStat = $CandidateSummary.per_item_cost[$Key]
+            if ($Stat.n -gt 0) {
+                $VarianceSum += 2 * [math]::Pow($Stat.stddev, 2) / $Stat.n
+            }
+            if ($CostStat.n -gt 0 -and $CostStat.mean -gt 0) {
+                $CostVarianceSum += 2 * [math]::Pow($CostStat.stddev / $CostStat.mean, 2) / $CostStat.n
+            }
+        }
+        $ItemCount = [math]::Max(1, $CandidateSummary.per_item.Count)
+        $Combined = [math]::Sqrt($VarianceSum) / $ItemCount
+        $CostCombined = [math]::Sqrt($CostVarianceSum) / $ItemCount
+        $AaSaving = 0.0
+    }
+    else {
+        Write-Warning -Message ('-WriteNoiseFloor expects an A/A run, but candidate "{0}" differs from baseline "{1}".' -f $Candidate, $Baseline)
+        # Paired by item, so differences between evals (which are not noise) cancel out.
+        $PairedDelta = foreach ($Key in $CandidateSummary.per_item.Keys) {
+            $CandidateSummary.per_item[$Key].mean - $BaselineSummary.per_item[$Key].mean
+        }
+        $PairedStat = Get-Stat -Value ([double[]]@($PairedDelta))
+        $Combined = $PairedStat.stddev / [math]::Sqrt([math]::Max(1, $PairedStat.n))
+        $CostCombined = $Saving.stddev / [math]::Sqrt([math]::Max(1, $Saving.n))
+        $AaSaving = $Saving.mean
+    }
+    $Floor = [math]::Round([math]::Max([math]::Max([math]::Abs($Delta), 2 * $Combined), $MinimumNoiseFloor), 4)
+    $CostFloorValue = [math]::Round([math]::Max([math]::Max([math]::Abs($AaSaving), 2 * $CostCombined), $MinimumCostFloor), 4)
+    $NoiseData = if (Test-Path -LiteralPath $NoiseFile) { Get-Content -LiteralPath $NoiseFile -Raw | ConvertFrom-Json -AsHashtable } else { [ordered]@{} }
+    $NoiseData[$NoiseKey] = [ordered]@{
+        score_delta = $Floor
+        aa_delta    = $Delta
+        two_se      = [math]::Round(2 * $Combined, 4)
+        cost_delta  = if ($Mode -eq 'Task') { $CostFloorValue } else { $null }
+        cost_two_se = if ($Mode -eq 'Task') { [math]::Round(2 * $CostCombined, 4) } else { $null }
+        method      = if ($SameContent) { 'within-eval variance' } else { 'paired A/A' }
+        runs        = $Runs
+        split       = $Split
+        items       = $Items.Count
+        version     = $Candidate
+        model       = $ModelKey
+        measured_at = (Get-Date -Format 'yyyy-MM-dd')
+    }
+    $NoiseData | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $NoiseFile
+    Write-Information -MessageData ('Noise floor for {0} mode written to {1}: score {2}{3}' -f $NoiseKey, $NoiseFile, $Floor, $(if ($Mode -eq 'Task') { ', cost {0:p1}' -f $CostFloorValue } else { '' }))
+}
+
+$Spend = [ordered]@{
+    new_runs       = $NewRuns
+    cached_runs    = $CachedRuns
+    saturated_skip = $SkippedRuns
+    spent_usd      = [math]::Round($SpentUsd, 4)
+    stop_reason    = $StopReason
+}
+$Benchmark = [ordered]@{
+    skill      = $Skill
+    mode       = $Mode
+    split      = $Split
+    runs       = $Runs
+    model      = $ModelKey
+    created_at = (Get-Date -Format 'o')
+    objective  = $Objective
+    arms       = @($Summaries)
+    delta      = $Delta
+    saving     = $Saving
+    ceiling    = $Ceiling
+    incomplete = $Incomplete
+    spend      = $Spend
+    gate       = $GateResult
+    records    = @($Records)
+}
+$Benchmark | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path -Path $OutDir -ChildPath 'benchmark.json')
+
+$Markdown = [System.Collections.Generic.List[string]]::new()
+$Markdown.Add(('# Skill eval: {0} ({1} mode, {2} split)' -f $Skill, $Mode, $Split))
+$Markdown.Add('')
+$Markdown.Add(('Up to {0} runs per item, model {1}. {2} new runs (${3:n2}), {4} from cache, {5} skipped as saturated.{6}' -f $Runs, $ModelKey, $NewRuns, $SpentUsd, $CachedRuns, $SkippedRuns, $(if ($StopReason) { (' Stopped early: {0}.' -f $StopReason) } else { '' })))
+$Markdown.Add('')
+$Markdown.Add('| Arm | Version | Score (mean +/- sd) | Runs | Skill fired | Cost per run (USD) | Tokens (mean) | Output tokens (mean) | Seconds (mean) | Total cost (USD) |')
+$Markdown.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+foreach ($Summary in $Summaries) {
+    $OutputTokens = if ($null -ne $Summary.token_types.output_tokens) { $Summary.token_types.output_tokens } else { '-' }
+    $Markdown.Add(('| {0} | {1} | {2} +/- {3} | {4} | {5} | {6:n3} +/- {7:n3} | {8} | {9} | {10} | {11} |' -f $Summary.arm, $Summary.spec, $Summary.score.mean, $Summary.score.stddev, $Summary.score.n, $Summary.fired_rate, $Summary.cost_per_run.mean, $Summary.cost_per_run.stddev, [math]::Round($Summary.tokens.mean), $OutputTokens, $Summary.seconds.mean, $Summary.cost_usd))
+}
+if ($null -ne $Delta) {
+    $Markdown.Add('')
+    $Markdown.Add(('Objective: {0}. Score delta (candidate - baseline): **{1}**, noise floor {2} ({3}).' -f $Objective, $Delta, $NoiseFloor, $NoiseSource))
+    if ($Saving) {
+        $Markdown.Add(('Cost saving (mean per eval): **{0:p1}**, cost noise floor {1:p1} ({2}).' -f $Saving.mean, $CostFloor, $CostSource))
+    }
+}
+if ($Ceiling) {
+    $Markdown.Add('')
+    $Markdown.Add('**Ceiling:** the candidate scored 1.0 on every eval, so these evals cannot show an improvement.')
+}
+$Markdown.Add('')
+$Markdown.Add('| Item | Candidate score | Baseline score | Candidate cost | Baseline cost |')
+$Markdown.Add('| --- | --- | --- | --- | --- |')
+foreach ($Key in $CandidateSummary.per_item.Keys) {
+    $HasBase = $BaselineSummary -and $BaselineSummary.per_item.Contains($Key)
+    $BaseValue = if ($HasBase) { $BaselineSummary.per_item[$Key].mean } else { '-' }
+    $BaseCost = if ($HasBase) { '{0:n3}' -f $BaselineSummary.per_item_cost[$Key].mean } else { '-' }
+    $Markdown.Add(('| {0} | {1} | {2} | {3:n3} | {4} |' -f $Key, $CandidateSummary.per_item[$Key].mean, $BaseValue, $CandidateSummary.per_item_cost[$Key].mean, $BaseCost))
+}
+if ($GateResult) {
+    $Markdown.Add('')
+    $Verdict = if ($GateResult.passed) { 'PASS' } else { 'FAIL' }
+    $Markdown.Add(('Gate: **{0}**' -f $Verdict))
+    foreach ($Reason in $GateResult.reasons) {
+        $Markdown.Add(('- {0}' -f $Reason))
+    }
+}
+$Markdown | Set-Content -LiteralPath (Join-Path -Path $OutDir -ChildPath 'benchmark.md')
+
+('benchmark: {0}' -f (Join-Path -Path $OutDir -ChildPath 'benchmark.md'))
+('runs: {0} new, {1} cached, {2} skipped; spent ${3:n2}' -f $NewRuns, $CachedRuns, $SkippedRuns, $SpentUsd)
+if ($StopReason) {
+    ('stopped: {0}' -f $StopReason)
+}
+if ($null -ne $Delta) {
+    ('delta: {0}' -f $Delta)
+}
+if ($Saving) {
+    ('saving: {0}' -f [math]::Round($Saving.mean, 4))
+}
+('ceiling: {0}' -f $Ceiling.ToString().ToLowerInvariant())
+if ($Mode -eq 'Task') {
+    ('cost: {0}' -f [math]::Round($CandidateSummary.cost_per_run.mean, 4))
+}
+if ($Gate) {
+    ('gate: {0}' -f $(if ($GateResult.passed) { 'pass' } else { 'fail' }))
+}
+('score: {0}' -f $CandidateSummary.score.mean)
+
+if ($Gate -and -not $GateResult.passed) {
+    exit 1
+}
