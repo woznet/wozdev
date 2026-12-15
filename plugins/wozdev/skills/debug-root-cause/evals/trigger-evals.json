@@ -1,0 +1,25 @@
+{
+  "skill_name": "debug-root-cause",
+  "queries": [
+    { "query": "TypeError: Cannot read properties of undefined (reading 'map') in OrderList.jsx after I log in. what's going on?", "should_trigger": true, "split": "train" },
+    { "query": "our checkout test fails about one time in ten and nobody knows why. find out what causes it", "should_trigger": true, "split": "train" },
+    { "query": "the nightly import has been writing duplicate rows since Tuesday. please look into it", "should_trigger": true, "split": "train" },
+    { "query": "npm test passes on my laptop but the same commit fails in CI, help", "should_trigger": true, "split": "train" },
+    { "query": "I already tried two fixes for this deadlock and it still hangs. here is the thread dump", "should_trigger": true, "split": "train" },
+    { "query": "the API returns 500 for exactly one customer. logs are in logs/api.log", "should_trigger": true, "split": "train" },
+    { "query": "get the bundle size of this app under 200 kB, measure it with npm run size", "should_trigger": false, "split": "train" },
+    { "query": "add a dark mode toggle to the settings page", "should_trigger": false, "split": "train" },
+    { "query": "review this pull request for security problems", "should_trigger": false, "split": "train" },
+    { "query": "explain how the retry logic in src/http.ts works", "should_trigger": false, "split": "train" },
+    { "query": "are we done here? check that the tests pass before I tag the release", "should_trigger": false, "split": "train" },
+    { "query": "write a bash script that tails three log files at once", "should_trigger": false, "split": "train" },
+    { "query": "why does this function return NaN for empty carts?", "should_trigger": true, "split": "test" },
+    { "query": "this used to work last week and now the PDF export comes out blank. git log doesn't tell me much", "should_trigger": true, "split": "test" },
+    { "query": "the build broke after upgrading to webpack 6, figure out why", "should_trigger": true, "split": "test" },
+    { "query": "Pester says 3 tests failed in Get-Report.Tests.ps1, can you fix whatever is wrong?", "should_trigger": true, "split": "test" },
+    { "query": "set up a logger so we can debug production problems in the future", "should_trigger": false, "split": "test" },
+    { "query": "write tests for the date helpers, they have none", "should_trigger": false, "split": "test" },
+    { "query": "try different settings until the benchmark runs 20% faster", "should_trigger": false, "split": "test" },
+    { "query": "rename getCwd to getWorkingDirectory across the repo", "should_trigger": false, "split": "test" }
+  ]
+}

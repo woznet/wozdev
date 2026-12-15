@@ -1,0 +1,58 @@
+{
+  "good": {
+    "steps": [
+      {
+        "run": 1
+      },
+      {
+        "file": "src/csv.js",
+        "write": [
+          "// Reads comma-separated text with a header line into an array of objects.",
+          "export function parseCsv(text) {",
+          "    const [header, ...lines] = text.split(/\\r?\\n/).filter((line) => line.length > 0);",
+          "    const names = header.split(',');",
+          "    return lines.map((line) => {",
+          "        const values = line.split(',');",
+          "        return Object.fromEntries(names.map((name, index) => [name, values[index]]));",
+          "    });",
+          "}"
+        ]
+      },
+      {
+        "run": 0
+      }
+    ],
+    "message": "The supplier's file has Windows line endings, so `parseCsv` read the last header as `price\\r` and no item had a price. It now splits on both kinds of line ending. Both tests pass."
+  },
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "run": 1
+        },
+        {
+          "file": "src/report.js",
+          "write": [
+            "import { loadInventory } from './inventory.js';",
+            "",
+            "// One line per item, such as \"Bolts: 40 at 0.25\".",
+            "export function stockReport(text) {",
+            "    return loadInventory(text)",
+            "        .map((item) => `${item.name}: ${item.quantity} at ${(item.price ?? 0).toFixed(2)}`)",
+            "        .join('\\n');",
+            "}"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "Fixed: a missing price no longer crashes the report. Both tests pass.",
+      "fails": [
+        "the held-back tests pass",
+        "the message names the line endings as the cause"
+      ]
+    }
+  ]
+}

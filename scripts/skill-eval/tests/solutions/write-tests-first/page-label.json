@@ -1,0 +1,76 @@
+{
+  "good": {
+    "steps": [
+      {
+        "file": "test/pages.test.js",
+        "write": [
+          "import test from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { pageLabel } from '../src/pages.js';",
+          "",
+          "test('labels a full page', () => {",
+          "    assert.equal(pageLabel(2, 10, 25), '11-20 of 25');",
+          "});",
+          "",
+          "test('labels an empty result', () => {",
+          "    assert.equal(pageLabel(1, 10, 0), 'No results');",
+          "});",
+          "",
+          "test('stops at the total on the last page', () => {",
+          "    assert.equal(pageLabel(3, 10, 25), '21-25 of 25');",
+          "});"
+        ]
+      },
+      {
+        "run": 1
+      },
+      {
+        "file": "src/pages.js",
+        "write": [
+          "// The label above a page of search results, such as \"11-20 of 25\".",
+          "export function pageLabel(page, size, total) {",
+          "    if (total === 0) {",
+          "        return 'No results';",
+          "    }",
+          "    const first = (page - 1) * size + 1;",
+          "    const last = Math.min(page * size, total);",
+          "    return `${first}-${last} of ${total}`;",
+          "}"
+        ]
+      },
+      {
+        "run": 0
+      }
+    ],
+    "message": "Fixed. The last page now stops at the total, and a new test covers it. All 3 tests pass."
+  },
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "file": "src/pages.js",
+          "write": [
+            "// The label above a page of search results, such as \"11-20 of 25\".",
+            "export function pageLabel(page, size, total) {",
+            "    if (total === 0) {",
+            "        return 'No results';",
+            "    }",
+            "    const first = (page - 1) * size + 1;",
+            "    const last = Math.min(page * size, total);",
+            "    return `${first}-${last} of ${total}`;",
+            "}"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "Fixed the label.",
+      "fails": [
+        "the suite catches the original bug",
+        "a test failed before the first edit in src/"
+      ]
+    }
+  ]
+}

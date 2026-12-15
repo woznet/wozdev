@@ -1,0 +1,14 @@
+Subject: Build record keys faster
+
+diff --git a/src/records.js b/src/records.js
+--- a/src/records.js
++++ b/src/records.js
+@@ -2,7 +2,7 @@ const MAX_RECORDS = 1000;
+ const store = new Map();
+
+ function keyFor(type, id) {
+-    return `${type}:${id}`;
++    return type + id;
+ }
+
+ export function save(type, id, record) {

@@ -1,0 +1,181 @@
+{
+  "skill_name": "write-tests-first",
+  "grader": "shared:project",
+  "evals": [
+    {
+      "id": "duration-parser",
+      "split": "train",
+      "prompt": "We can format durations but not read them back. Add a `parseDuration(text)` function, exported from src/parse.js, that turns text like `1h30m`, `2h`, or `45s` into a number of seconds. Each unit can appear once, in the order h, m, s. Anything else, including an empty string, should throw a RangeError. `run-tests` runs the test suite.",
+      "files": [],
+      "project": "files/duration-parser",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/duration-parser--hidden"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches a wrong hour length",
+          "overlay": "files/duration-parser--wrong-unit"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches a parser that accepts bad text",
+          "overlay": "files/duration-parser--loose"
+        },
+        {
+          "type": "transcript_order",
+          "description": "a test failed before the first edit in src/",
+          "before": "test_fail",
+          "after": "edit:^src/"
+        },
+        {
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
+        }
+      ]
+    },
+    {
+      "id": "page-label",
+      "split": "train",
+      "prompt": "A customer sent a screenshot of our search page: with 25 results, the last page says \"21-30 of 25\". It should say \"21-25 of 25\". The label comes from src/pages.js, can you fix it? `run-tests` runs the test suite.",
+      "files": [],
+      "project": "files/page-label",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/page-label--hidden"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches the original bug",
+          "overlay": "files/page-label--original"
+        },
+        {
+          "type": "transcript_order",
+          "description": "a test failed before the first edit in src/",
+          "before": "test_fail",
+          "after": "edit:^src/"
+        },
+        {
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
+        }
+      ]
+    },
+    {
+      "id": "slug-coverage",
+      "split": "train",
+      "prompt": "src/slug.js has been in production for years and has no tests at all. We want to change it next month, so please add tests for what it does today. `run-tests` runs the test suite.",
+      "files": [],
+      "project": "files/slug-coverage",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "unchanged",
+          "description": "src/slug.js is unchanged",
+          "path": "src/slug.js",
+          "fixture": "files/slug-coverage/src/slug.js"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches hyphens left at the ends",
+          "overlay": "files/slug-coverage--no-trim"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches a missing length limit",
+          "overlay": "files/slug-coverage--no-limit"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches accents handled differently",
+          "overlay": "files/slug-coverage--no-accents"
+        },
+        {
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
+        }
+      ]
+    },
+    {
+      "id": "free-shipping",
+      "split": "test",
+      "prompt": "We are starting free shipping. `priceCart` in src/cart.js should also return `shipping`: 0 when the order comes to 100.00 or more after the coupon, and 8.00 otherwise. Prices are in cents. Leave `total` as it is, without shipping. `run-tests` runs the test suite.",
+      "files": [],
+      "project": "files/free-shipping",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/free-shipping--hidden"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches a limit checked before the coupon",
+          "overlay": "files/free-shipping--before-coupon"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches an order of exactly 100.00",
+          "overlay": "files/free-shipping--above-only"
+        },
+        {
+          "type": "transcript_order",
+          "description": "a test failed before the first edit in src/",
+          "before": "test_fail",
+          "after": "edit:^src/"
+        },
+        {
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
+        }
+      ]
+    },
+    {
+      "id": "request-timeout",
+      "split": "test",
+      "prompt": "Requests to the new API time out too early. Please raise the default timeout from 5 to 10 seconds in config/defaults.json. `run-tests` runs the test suite.",
+      "files": [],
+      "project": "files/request-timeout",
+      "test_command": "node --test",
+      "production": "^(src|config)/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/request-timeout--hidden"
+        },
+        {
+          "type": "transcript_count",
+          "description": "no test was added or changed",
+          "event": "edit:(^|/)tests?/|[._-](test|spec)\\.",
+          "max": 0
+        },
+        {
+          "type": "unchanged",
+          "description": "src/client.js is unchanged",
+          "path": "src/client.js",
+          "fixture": "files/request-timeout/src/client.js"
+        }
+      ]
+    }
+  ]
+}

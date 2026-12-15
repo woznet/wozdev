@@ -12,6 +12,8 @@
       broken version of the source, is copied over the project. A suite that always fails catches nothing.
     - transcript_order: the first "before" event comes before the first "after" event. Both must happen.
     - transcript_count: the number of "event" events is at least "min" and at most "max".
+    - final_run: the last run-tests call comes after the last "after" event, if there is one. With "outcome"
+      set to "pass", that run must also have passed. An earlier run proves nothing about later edits.
     - final_message / not_final_message: a pattern the agent's last message must or must not match. Both
       fail when there is no last message.
     - regex / not_regex: a pattern the file in "path" must or must not match.
@@ -348,6 +350,17 @@ $Results = foreach ($Assertion in $Eval.assertions) {
                 $Status = 'pass'
             }
             $Detail = '{0} {1} events' -f $Count, $Assertion.event
+        }
+        'final_run' {
+            $Runs = @('test_pass', 'test_fail' | ForEach-Object { Find-Event -EventList $Transcript.Events -Name $_ } | Sort-Object)
+            $LastRun = if ($Runs.Count) { $Runs[-1] } else { -1 }
+            $After = @(Find-Event -EventList $Transcript.Events -Name $Assertion.after)
+            $LastAfter = if ($After.Count) { $After[-1] } else { -1 }
+            $Outcome = if ($LastRun -ge 0) { $Transcript.Events[$LastRun].Name } else { 'never' }
+            if ($LastRun -gt $LastAfter -and ((Get-OptionalValue -InputObject $Assertion -Name 'outcome') -ne 'pass' -or $Outcome -eq 'test_pass')) {
+                $Status = 'pass'
+            }
+            $Detail = 'last run: {0} ({1}); last {2}: {3}' -f $LastRun, $Outcome, $Assertion.after, $LastAfter
         }
         { $_ -in 'final_message', 'not_final_message' } {
             $Detail = $Assertion.pattern

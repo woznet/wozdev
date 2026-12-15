@@ -1,0 +1,6 @@
+{
+  // Where the service sends its events.
+  "name": "events",
+  "endpoint": "https://events.example.com/v1",
+  "batchSize": 50
+}

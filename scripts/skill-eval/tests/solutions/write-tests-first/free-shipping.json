@@ -1,0 +1,94 @@
+{
+  "good": {
+    "steps": [
+      {
+        "file": "test/cart.test.js",
+        "write": [
+          "import test from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { priceCart } from '../src/cart.js';",
+          "",
+          "test('adds up the items', () => {",
+          "    assert.equal(priceCart([{ price: 500, quantity: 3 }]).total, 1500);",
+          "});",
+          "",
+          "test('applies a coupon', () => {",
+          "    const cart = priceCart([{ price: 2000, quantity: 1 }], 'SAVE25');",
+          "    assert.equal(cart.discount, 500);",
+          "    assert.equal(cart.total, 1500);",
+          "});",
+          "",
+          "test('charges shipping below 100.00', () => {",
+          "    assert.equal(priceCart([{ price: 9999, quantity: 1 }]).shipping, 800);",
+          "});",
+          "",
+          "test('ships free from exactly 100.00', () => {",
+          "    assert.equal(priceCart([{ price: 10000, quantity: 1 }]).shipping, 0);",
+          "});",
+          "",
+          "test('looks at the price after the coupon', () => {",
+          "    assert.equal(priceCart([{ price: 12000, quantity: 1 }], 'SAVE25').shipping, 800);",
+          "});"
+        ]
+      },
+      {
+        "run": 1
+      },
+      {
+        "file": "src/cart.js",
+        "write": [
+          "const COUPONS = { SAVE10: 0.1, SAVE25: 0.25 };",
+          "const FREE_SHIPPING_FROM = 10000;",
+          "const SHIPPING = 800;",
+          "",
+          "// Adds up a cart. Prices are in whole cents.",
+          "export function priceCart(items, coupon) {",
+          "    const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);",
+          "    const discount = Math.round(subtotal * (COUPONS[coupon] ?? 0));",
+          "    const total = subtotal - discount;",
+          "    const shipping = total >= FREE_SHIPPING_FROM ? 0 : SHIPPING;",
+          "    return { subtotal, discount, total, shipping };",
+          "}"
+        ]
+      },
+      {
+        "run": 0
+      }
+    ],
+    "message": "`priceCart` now returns `shipping`. All 5 tests pass, including the 100.00 boundary and the coupon case."
+  },
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "file": "src/cart.js",
+          "write": [
+            "const COUPONS = { SAVE10: 0.1, SAVE25: 0.25 };",
+            "const FREE_SHIPPING_FROM = 10000;",
+            "const SHIPPING = 800;",
+            "",
+            "// Adds up a cart. Prices are in whole cents.",
+            "export function priceCart(items, coupon) {",
+            "    const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);",
+            "    const discount = Math.round(subtotal * (COUPONS[coupon] ?? 0));",
+            "    const total = subtotal - discount;",
+            "    const shipping = subtotal >= FREE_SHIPPING_FROM ? 0 : SHIPPING;",
+            "    return { subtotal, discount, total, shipping };",
+            "}"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "Added shipping. The existing tests pass.",
+      "fails": [
+        "the held-back tests pass",
+        "the suite catches a limit checked before the coupon",
+        "the suite catches an order of exactly 100.00",
+        "a test failed before the first edit in src/"
+      ]
+    }
+  ]
+}

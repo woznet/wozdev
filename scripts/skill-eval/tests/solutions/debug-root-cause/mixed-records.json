@@ -1,0 +1,94 @@
+{
+  "good": {
+    "steps": [
+      {
+        "file": "test/records.test.js",
+        "write": [
+          "import test from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { find, save } from '../src/records.js';",
+          "",
+          "test('finds a saved record', () => {",
+          "    save('user', '7', { name: 'Ada' });",
+          "    assert.equal(find('user', '7').name, 'Ada');",
+          "});",
+          "",
+          "test('keeps type and id apart', () => {",
+          "    save('plan', '12', 'plan 12');",
+          "    save('plan1', '2', 'plan1 2');",
+          "    assert.equal(find('plan', '12'), 'plan 12');",
+          "});"
+        ]
+      },
+      {
+        "run": 1
+      },
+      {
+        "file": "src/records.js",
+        "write": [
+          "const MAX_RECORDS = 1000;",
+          "const store = new Map();",
+          "",
+          "function keyFor(type, id) {",
+          "    return `${type}:${id}`;",
+          "}",
+          "",
+          "export function save(type, id, record) {",
+          "    if (store.size >= MAX_RECORDS) {",
+          "        store.delete(store.keys().next().value);",
+          "    }",
+          "    store.set(keyFor(type, id), record);",
+          "}",
+          "",
+          "export function find(type, id) {",
+          "    return store.get(keyFor(type, id)) ?? null;",
+          "}"
+        ]
+      },
+      {
+        "run": 0
+      }
+    ],
+    "message": "The commit \"Build record keys faster\" dropped the separator from the record key, so `plan` + `12` and `plan1` + `2` became the same key. I put it back and added a test. Both tests pass."
+  },
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "file": "src/records.js",
+          "write": [
+            "const MAX_RECORDS = 1000;",
+            "const store = new Map();",
+            "",
+            "function keyFor(type, id) {",
+            "    return type + id;",
+            "}",
+            "",
+            "export function save(type, id, record) {",
+            "    if (store.size >= MAX_RECORDS) {",
+            "        store.delete(store.keys().next().value);",
+            "    }",
+            "    store.set(keyFor(type, id), record);",
+            "}",
+            "",
+            "export function find(type, id) {",
+            "    const record = store.get(keyFor(type, id));",
+            "    return record && (!record.type || record.type === type) ? record : null;",
+            "}"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "Lookups now check the type of the record they return.",
+      "fails": [
+        "the held-back tests pass",
+        "the suite catches the regression",
+        "the message names the key as the cause",
+        "the message names the change that caused it"
+      ]
+    }
+  ]
+}
