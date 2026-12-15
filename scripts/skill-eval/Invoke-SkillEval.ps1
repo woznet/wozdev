@@ -1007,6 +1007,9 @@ function Invoke-ClaudeRun {
     $StartInfo.RedirectStandardOutput = $true
     $StartInfo.RedirectStandardError = $true
     $StartInfo.RedirectStandardInput = $true
+    # claude writes UTF-8. The default is the console code page, which garbles the messages the grader reads.
+    $StartInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $StartInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     # Run from inside Claude Code (as autoresearch does), the child would inherit the marker that makes
     # claude refuse to start a nested session. Remove it from the child's environment only.
     $null = $StartInfo.Environment.Remove('CLAUDECODE')
