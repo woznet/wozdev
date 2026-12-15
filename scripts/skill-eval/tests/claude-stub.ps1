@@ -13,6 +13,8 @@
     Like the real CLI, it names the skill by the frontmatter name in the Skill tool call.
 
     STUB_LOG: every run appends one line (the skill name, or none) to this file.
+    STUB_ACTION: a script to run in the current directory, with claude's arguments. Its output goes into the
+    transcript, so a test can look around the workspace and script tool calls.
     STUB_FAIL_ONCE: while this file exists, the next run deletes it and ends with an API error.
 
     It has no param block because it must accept claude's own arguments, such as -p and --verbose.
@@ -59,5 +61,8 @@ if ($env:STUB_FAIL_ONCE -and (Test-Path -LiteralPath $env:STUB_FAIL_ONCE)) {
 [System.IO.File]::WriteAllText((Join-Path -Path (Get-Location).Path -ChildPath 'out.txt'), $Score)
 if ($SkillName -ne 'none') {
     ('{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"Skill","input":{{"skill":"skill-eval:{0}"}}}}]}}}}' -f $SkillName)
+}
+if ($env:STUB_ACTION) {
+    & $env:STUB_ACTION @args
 }
 ('{{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":{0},"usage":{{"input_tokens":10,"output_tokens":5}}}}' -f $Cost)

@@ -1,3 +1,5 @@
 * text=auto
 *.sh text eol=lf
+# Eval inputs are hashed, patched, and compared, so they must be the same on every platform.
+plugins/*/skills/*/evals/files/** text=auto eol=lf
 .github/hooks/* text eol=lf

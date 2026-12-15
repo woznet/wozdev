@@ -11,7 +11,9 @@
     installed plugins and settings out of the run. Graders and expected results never enter the run
     directory.
 
-    Task mode grades each run with the skill's evals/grade.ps1. Trigger mode checks whether the skill
+    Task mode grades each run with the skill's evals/grade.ps1, or with graders/project.ps1 when evals.json
+    names the grader shared:project. An eval with a "project" folder gives the agent a small project with
+    git history and a run-tests command, which runs the tests in a Docker sandbox. Trigger mode checks whether the skill
     was invoked for each query in evals/trigger-evals.json.
 
     Writes benchmark.json and benchmark.md (mean, stddev, per-eval scores, skill-fired rate, tokens, time,
@@ -207,7 +209,15 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $InformationPreference = 'Continue'
 
+Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath 'Sandbox.psm1')
+
 $TaskTools = @('Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'Bash(shfmt:*)', 'Bash(shellcheck:*)', 'Bash(bash -n:*)', 'Bash(sh -n:*)', 'Bash(dash -n:*)', 'Bash(chmod:*)')
+# A project eval adds its test command and git commands that only read.
+$ProjectTools = @('Bash(run-tests)', 'Bash(run-tests:*)', 'Bash(git status)', 'Bash(git status:*)', 'Bash(git log)', 'Bash(git log:*)', 'Bash(git show)', 'Bash(git show:*)', 'Bash(git diff)', 'Bash(git diff:*)')
+# The first two let those git commands write or read any file (--output, --no-index). The rest change files
+# without the edit tools, which would hide the change from the grader's transcript checks.
+$ProjectDeniedTools = @('Bash(*--ou*)', 'Bash(*--no-i*)', 'PowerShell', 'Bash(* > *)', 'Bash(* >> *)', 'Bash(sed:*)', 'Bash(tee:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'Bash(rm:*)')
+$DefaultMaxTurns = 30
 $DefaultNoiseFloor = 0.05
 $MinimumNoiseFloor = 0.01
 # Cost floors are fractions of the baseline's cost per run: 0.10 is a 10% saving.
@@ -494,6 +504,22 @@ function Resolve-ModelIdentity {
     }
 }
 
+function ConvertTo-RulePath {
+    <# A path in the form Claude Code's permission rules match: on Windows, D:\x is /d/x. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $Posix = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/') -replace '\\', '/'
+    if ($Posix -match '^([A-Za-z]):(/.*)$') {
+        $Posix = '/{0}{1}' -f $Matches[1].ToLowerInvariant(), $Matches[2]
+    }
+    $Posix
+}
+
 function ConvertTo-DenyRule {
     <# Permission rules that stop a run from reading Path, through the file tools or through Bash. #>
     [CmdletBinding()]
@@ -503,14 +529,9 @@ function ConvertTo-DenyRule {
         [string]$Path
     )
 
-    $Full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-    $Posix = $Full -replace '\\', '/'
-    $Rest = $Posix
-    if ($Posix -match '^([A-Za-z]):(/.*)$') {
-        # Claude Code matches Windows paths in POSIX form: D:\x is //d/x.
-        $Posix = '/{0}{1}' -f $Matches[1].ToLowerInvariant(), $Matches[2]
-        $Rest = $Matches[2]
-    }
+    $Posix = ConvertTo-RulePath -Path $Path
+    # A command can name the drive in several ways, so match what follows it.
+    $Rest = if ($IsWindows) { $Posix -replace '^/[a-z](?=/)', '' } else { $Posix }
     ('Read(/{0}/**)' -f $Posix)
     ('Bash(*{0}*)' -f $Rest)
     if ($Rest -ne ($Rest -replace '/', '\')) {
@@ -649,6 +670,149 @@ function Resolve-PluginSkill {
     }
 }
 
+function Invoke-ProjectGit {
+    <# Runs git for a project workspace with none of the user's configuration. Returns its output. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$WorkingDirectory,
+
+        [Parameter(Mandatory)]
+        [string[]]$ArgumentList,
+
+        [Parameter(Mandatory)]
+        [hashtable]$Environment
+    )
+
+    $StartInfo = [System.Diagnostics.ProcessStartInfo]::new('git')
+    foreach ($Item in $ArgumentList) {
+        $StartInfo.ArgumentList.Add($Item)
+    }
+    $StartInfo.WorkingDirectory = $WorkingDirectory
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+    $StartInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    # Run from a git hook, these would point git at another repository.
+    foreach ($Name in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')) {
+        $null = $StartInfo.Environment.Remove($Name)
+    }
+    foreach ($Name in $Environment.Keys) {
+        $StartInfo.Environment[$Name] = $Environment[$Name]
+    }
+    $Process = [System.Diagnostics.Process]::Start($StartInfo)
+    $ErrorTask = $Process.StandardError.ReadToEndAsync()
+    $Output = $Process.StandardOutput.ReadToEnd()
+    $Process.WaitForExit()
+    if ($Process.ExitCode -ne 0) {
+        throw ('git {0} failed in an eval project: {1}' -f ($ArgumentList -join ' '), $ErrorTask.Result.Trim())
+    }
+    $Output
+}
+
+function Initialize-ProjectWorkspace {
+    <# Fills work/ with a project and its git history, and puts a run-tests command beside it. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root,
+
+        [Parameter(Mandatory)]
+        [string]$Work,
+
+        # Project, History, and TestCommand.
+        [Parameter(Mandatory)]
+        [pscustomobject]$Definition
+    )
+
+    Get-ChildItem -LiteralPath $Definition.Project -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $Work -Recurse -Force
+    }
+
+    $BinDir = Join-Path -Path $Root -ChildPath 'bin'
+    $null = New-Item -ItemType Directory -Path $BinDir
+    foreach ($Name in @('Sandbox.psm1', 'run-tests.ps1')) {
+        Copy-Item -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath $Name) -Destination $BinDir
+    }
+    [ordered]@{ work = $Work; command = $Definition.TestCommand } | ConvertTo-Json |
+        Set-Content -LiteralPath (Join-Path -Path $BinDir -ChildPath 'run-tests.json')
+    $Quoted = foreach ($Path in @((Get-Process -Id $PID).Path, (Join-Path -Path $BinDir -ChildPath 'run-tests.ps1'))) {
+        "'{0}'" -f (($Path -replace '\\', '/') -replace "'", "'\''")
+    }
+    $Launcher = Join-Path -Path $BinDir -ChildPath 'run-tests'
+    # Git Bash would rewrite arguments that look like paths.
+    $Script = @('#!/usr/bin/env bash', 'export MSYS_NO_PATHCONV=1', ('exec {0} -NoProfile -File {1} "$@"' -f $Quoted[0], $Quoted[1]))
+    [System.IO.File]::WriteAllText($Launcher, ($Script -join "`n") + "`n")
+    if (-not $IsWindows) {
+        & chmod +x $Launcher
+    }
+
+    # The user's git settings could change what the agent sees or start other programs. A bare repository
+    # inside the project could carry its own settings, so git must not pick one up.
+    $GitConfig = Join-Path -Path $BinDir -ChildPath 'gitconfig'
+    [System.IO.File]::WriteAllText($GitConfig, "[user]`n`tname = Eval Author`n`temail = eval@example.invalid`n[core]`n`tautocrlf = false`n[init]`n`tdefaultBranch = main`n[safe]`n`tbareRepository = explicit`n")
+    $Environment = @{ GIT_CONFIG_GLOBAL = $GitConfig; GIT_CONFIG_NOSYSTEM = '1' }
+
+    $Git = @{ WorkingDirectory = $Work; Environment = $Environment }
+    $Date = [datetime]::new(2026, 1, 5, 9, 0, 0)
+    $null = Invoke-ProjectGit @Git -ArgumentList 'init', '--quiet'
+    $Commits = @([pscustomobject]@{ Patch = ''; Subject = 'Initial commit' })
+    foreach ($Patch in $Definition.History) {
+        $Subject = [regex]::Match([System.IO.File]::ReadAllText($Patch), '(?m)^Subject: (.+?)\r?$')
+        $Commits += [pscustomobject]@{
+            Patch   = $Patch
+            Subject = if ($Subject.Success) { $Subject.Groups[1].Value } else { [System.IO.Path]::GetFileNameWithoutExtension($Patch) }
+        }
+    }
+    foreach ($Commit in $Commits) {
+        if ($Commit.Patch) {
+            $null = Invoke-ProjectGit @Git -ArgumentList 'apply', '--index', $Commit.Patch
+        }
+        else {
+            $null = Invoke-ProjectGit @Git -ArgumentList 'add', '--all'
+        }
+        $Stamp = '{0}Z' -f $Date.ToString('s')
+        $Dated = @{ WorkingDirectory = $Work; Environment = $Environment + @{ GIT_AUTHOR_DATE = $Stamp; GIT_COMMITTER_DATE = $Stamp } }
+        $null = Invoke-ProjectGit @Dated -ArgumentList 'commit', '--quiet', '--message', $Commit.Subject
+        $Date = $Date.AddDays(1)
+    }
+
+    # The runner reads the agent's changes through this copy, so nothing the agent leaves in .git can act.
+    $GitDir = Join-Path -Path $Root -ChildPath 'base.git'
+    Copy-Item -LiteralPath (Join-Path -Path $Work -ChildPath '.git') -Destination $GitDir -Recurse -Force
+
+    $WorkRule = ConvertTo-RulePath -Path $Work
+    [pscustomobject]@{
+        GitDir      = $GitDir
+        Environment = $Environment
+        BinDir      = $BinDir
+        # A changed git configuration or launcher could run a command on the host.
+        DeniedTool  = @($ProjectDeniedTools) + @(
+            ('Edit(/{0}/**/.git)' -f $WorkRule)
+            ('Edit(/{0}/**/.git/**)' -f $WorkRule)
+            ('Edit(/{0}/**)' -f (ConvertTo-RulePath -Path $BinDir))
+            ('Edit(/{0}/**)' -f (ConvertTo-RulePath -Path $GitDir))
+        )
+    }
+}
+
+function Get-ProjectChange {
+    <# The agent's changes to the project since the last commit, as a patch. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [pscustomobject]$Workspace
+    )
+
+    $Git = @{ WorkingDirectory = $Workspace.Work; Environment = $Workspace.Project.Environment }
+    $Location = @('--git-dir', $Workspace.Project.GitDir, '--work-tree', $Workspace.Work)
+    $null = Invoke-ProjectGit @Git -ArgumentList ($Location + @('add', '--all'))
+    Invoke-ProjectGit @Git -ArgumentList ($Location + @('diff', '--cached', '--binary', 'HEAD'))
+}
+
 function New-RunWorkspace {
     <# Creates a temp run folder with work/ (the agent's cwd) and, when a skill is given, a one-skill plugin. #>
     [CmdletBinding()]
@@ -659,7 +823,10 @@ function New-RunWorkspace {
         [Parameter(Mandatory)]
         [string]$SkillName,
 
-        [string[]]$InputFile = @()
+        [string[]]$InputFile = @(),
+
+        # The eval's project, as Initialize-ProjectWorkspace takes it.
+        [pscustomobject]$ProjectDefinition
     )
 
     $Root = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-{0}' -f [guid]::NewGuid().ToString('N'))
@@ -668,6 +835,7 @@ function New-RunWorkspace {
     foreach ($File in $InputFile) {
         Copy-Item -LiteralPath $File -Destination $Work
     }
+    $Project = if ($ProjectDefinition) { Initialize-ProjectWorkspace -Root $Root -Work $Work -Definition $ProjectDefinition }
 
     $PluginDir = $null
     if ($SkillSource) {
@@ -687,6 +855,7 @@ function New-RunWorkspace {
         Root      = $Root
         Work      = $Work
         PluginDir = $PluginDir
+        Project   = $Project
     }
 }
 
@@ -716,6 +885,11 @@ function Invoke-ClaudeRun {
 
         [string]$ModelName,
 
+        # A folder to put first on the run's PATH.
+        [string]$BinDir,
+
+        [hashtable]$Environment = @{},
+
         [Parameter(Mandatory)]
         [string]$TranscriptPath,
 
@@ -732,6 +906,12 @@ function Invoke-ClaudeRun {
     # Run from inside Claude Code (as autoresearch does), the child would inherit the marker that makes
     # claude refuse to start a nested session. Remove it from the child's environment only.
     $null = $StartInfo.Environment.Remove('CLAUDECODE')
+    foreach ($Name in $Environment.Keys) {
+        $StartInfo.Environment[$Name] = $Environment[$Name]
+    }
+    if ($BinDir) {
+        $StartInfo.Environment['PATH'] = '{0}{1}{2}' -f $BinDir, [System.IO.Path]::PathSeparator, $env:PATH
+    }
 
     if ($Executable -like '*.ps1') {
         $StartInfo.FileName = (Get-Process -Id $PID).Path
@@ -946,7 +1126,11 @@ if (($Gate -or $WriteNoiseFloor) -and $Baseline -eq 'skip') {
 $Items = [System.Collections.Generic.List[pscustomobject]]::new()
 if ($Mode -eq 'Task') {
     $Spec = Get-Content -LiteralPath (Join-Path -Path $EvalsDir -ChildPath 'evals.json') -Raw | ConvertFrom-Json
-    $Grader = Join-Path -Path $EvalsDir -ChildPath $Spec.grader
+    $SharedGrader = $Spec.grader -like 'shared:*'
+    if ($SharedGrader -and $Spec.grader -ne 'shared:project') {
+        throw ('Unknown shared grader "{0}"; the only one is shared:project.' -f $Spec.grader)
+    }
+    $Grader = if ($SharedGrader) { Join-Path -Path $PSScriptRoot -ChildPath 'graders/project.ps1' } else { Join-Path -Path $EvalsDir -ChildPath $Spec.grader }
     foreach ($Eval in $Spec.evals) {
         if ($Split -ne 'all' -and $Eval.split -ne $Split) {
             continue
@@ -957,11 +1141,22 @@ if ($Mode -eq 'Task') {
         $InputFiles = foreach ($File in $Eval.files) {
             Join-Path -Path $EvalsDir -ChildPath $File
         }
+        $Project = $null
+        if ($Eval.PSObject.Properties['project']) {
+            $Project = [pscustomobject]@{
+                Project     = Join-Path -Path $EvalsDir -ChildPath $Eval.project
+                History     = @(if ($Eval.PSObject.Properties['history']) { $Eval.history | ForEach-Object { Join-Path -Path $EvalsDir -ChildPath $_ } })
+                TestCommand = $Eval.test_command
+            }
+        }
         $Items.Add([pscustomobject]@{
                 Key          = $Eval.id
                 Prompt       = $Eval.prompt
                 Files        = @($InputFiles)
                 Eval         = $Eval
+                Project      = $Project
+                Output       = if ($Eval.PSObject.Properties['output']) { $Eval.output } else { '' }
+                MaxTurns     = if ($Eval.PSObject.Properties['max_turns']) { $Eval.max_turns } else { $DefaultMaxTurns }
                 ShouldFire   = $null
             })
     }
@@ -982,6 +1177,9 @@ else {
                 Prompt       = $Query.query
                 Files        = @()
                 Eval         = $null
+                Project      = $null
+                Output       = ''
+                MaxTurns     = 1
                 ShouldFire   = [bool]$Query.should_trigger
             })
     }
@@ -996,6 +1194,16 @@ $HarnessFiles = @(Get-ChildItem -LiteralPath $EvalsDir -File | Where-Object { $_
 $FilesDir = Join-Path -Path $EvalsDir -ChildPath 'files'
 if (Test-Path -LiteralPath $FilesDir) {
     $HarnessFiles += $FilesDir
+}
+if ($Mode -eq 'Task' -and $SharedGrader) {
+    $HarnessFiles += @($Grader; foreach ($Name in @('Sandbox.psm1', 'run-tests.ps1')) { Join-Path -Path $PSScriptRoot -ChildPath $Name })
+}
+if (-not $DryRun -and @($Items | Where-Object { $_.Project })) {
+    # A skipped sandbox check would leave the agent without tests, so nothing is measured without it.
+    $SandboxProblem = Test-SandboxReady
+    if ($SandboxProblem) {
+        throw ('Project evals need the sandbox, but {0}.' -f $SandboxProblem)
+    }
 }
 $HarnessHash = Get-ContentHash -Path $HarnessFiles
 if ($Mode -eq 'Task' -and -not $DryRun) {
@@ -1102,6 +1310,8 @@ try {
     $DeniedTools = @(foreach ($Path in @($RepoRoot, $CacheDir, $OutDir)) {
             ConvertTo-DenyRule -Path $Path
         })
+    # Those rules match full paths, so a command could still reach the same files through a relative one.
+    $DeniedTools += @('Bash(*../*)', 'Bash(*..\\*)')
 
     $NoiseFile = if ($NoiseFloorFile) { $NoiseFloorFile } else { Join-Path -Path $EvalsDir -ChildPath 'noise-floor.json' }
     $NoiseKey = $Mode.ToLowerInvariant()
@@ -1198,8 +1408,11 @@ try {
                     if ($Hit.PSObject.Properties['grade'] -and $Hit.grade) {
                         Set-Content -LiteralPath (Join-Path -Path $ArtifactDir -ChildPath 'grade.json') -Value $Hit.grade
                     }
-                    if ($Hit.PSObject.Properties['output'] -and $Hit.output -and $Item.Eval) {
-                        Set-Content -LiteralPath (Join-Path -Path $ArtifactDir -ChildPath (Split-Path -Path $Item.Eval.output -Leaf)) -Value $Hit.output -NoNewline
+                    if ($Hit.PSObject.Properties['output'] -and $Hit.output -and $Item.Output) {
+                        Set-Content -LiteralPath (Join-Path -Path $ArtifactDir -ChildPath (Split-Path -Path $Item.Output -Leaf)) -Value $Hit.output -NoNewline
+                    }
+                    if ($Hit.PSObject.Properties['changes']) {
+                        Set-Content -LiteralPath (Join-Path -Path $ArtifactDir -ChildPath 'changes.patch') -Value $Hit.changes -NoNewline
                     }
                     $CachedRuns++
                 }
@@ -1214,7 +1427,7 @@ try {
                     # An invalid session (no result, a timeout, an API error, a broken sandbox) says nothing about
                     # the skill: it is retried once, and never scored or cached.
                     for ($Attempt = 1; $Attempt -le 2 -and -not $Record; $Attempt++) {
-                        $Workspace = New-RunWorkspace -SkillSource $Arm.Source -SkillName $Arm.SkillName -InputFile $Item.Files
+                        $Workspace = New-RunWorkspace -SkillSource $Arm.Source -SkillName $Arm.SkillName -InputFile $Item.Files -ProjectDefinition $Item.Project
                         try {
                             $TranscriptPath = Join-Path -Path $ArtifactDir -ChildPath ('transcript{0}.jsonl' -f $(if ($Attempt -gt 1) { '-{0}' -f $Attempt } else { '' }))
                             $RunParams = @{
@@ -1224,10 +1437,16 @@ try {
                                 PluginDir      = $Workspace.PluginDir
                                 AllowedTool    = if ($Mode -eq 'Task') { $TaskTools } else { @('Skill') }
                                 DeniedTool     = $DeniedTools
-                                MaxTurns       = if ($Mode -eq 'Task') { 30 } else { 1 }
+                                MaxTurns       = $Item.MaxTurns
                                 ModelName      = $Model
                                 TranscriptPath = $TranscriptPath
                                 Timeout        = $TimeoutSeconds
+                            }
+                            if ($Workspace.Project) {
+                                $RunParams.AllowedTool += $ProjectTools
+                                $RunParams.DeniedTool += $Workspace.Project.DeniedTool
+                                $RunParams.BinDir = $Workspace.Project.BinDir
+                                $RunParams.Environment = $Workspace.Project.Environment
                             }
                             $Run = Invoke-ClaudeRun @RunParams
                             $Transcript = Read-Transcript -Path $TranscriptPath -SkillName $Arm.SkillName
@@ -1237,7 +1456,8 @@ try {
                                 throw ('claude is not signed in ({0}). Run claude auth login, then retry; finished runs are cached.' -f $Transcript.ErrorText)
                             }
 
-                            # Trigger runs are cut at one turn on purpose, so error_max_turns is their normal end.
+                            # Trigger runs are cut at one turn on purpose. A task run that uses up its turns did not
+                            # finish, which is a real outcome at a real cost, so it is graded on what it left behind.
                             $ExpectedEnd = $Transcript.Subtype -eq 'error_max_turns'
                             $Invalid = if ($Run.TimedOut) {
                                 'timed out after {0}s' -f $TimeoutSeconds
@@ -1254,8 +1474,17 @@ try {
 
                             $GradeJson = ''
                             $OutputText = ''
+                            $Changes = ''
+                            if ($Workspace.Project) {
+                                $Changes = Get-ProjectChange -Workspace $Workspace
+                                Set-Content -LiteralPath (Join-Path -Path $ArtifactDir -ChildPath 'changes.patch') -Value $Changes -NoNewline
+                            }
                             if (-not $Invalid -and $Mode -eq 'Task') {
-                                $GradeJson = (& (Get-Process -Id $PID).Path -NoProfile -File $Grader -WorkDir $Workspace.Work -EvalJson ($Item.Eval | ConvertTo-Json -Depth 10 -Compress) | Out-String).Trim()
+                                $GraderArgs = @('-WorkDir', $Workspace.Work, '-EvalJson', ($Item.Eval | ConvertTo-Json -Depth 10 -Compress))
+                                if ($SharedGrader) {
+                                    $GraderArgs += @('-TranscriptPath', $TranscriptPath, '-EvalsDir', $EvalsDir)
+                                }
+                                $GradeJson = (& (Get-Process -Id $PID).Path -NoProfile -File $Grader @GraderArgs | Out-String).Trim()
                                 if ($LASTEXITCODE -ne 0) {
                                     throw ('Grader failed for {0}: {1}' -f $Item.Key, $GradeJson)
                                 }
@@ -1265,8 +1494,8 @@ try {
                                     $Invalid = 'grader: {0}' -f $Grade.invalid
                                 }
                                 $Score = [double]$Grade.score
-                                $OutputFile = Join-Path -Path $Workspace.Work -ChildPath $Item.Eval.output
-                                if (Test-Path -LiteralPath $OutputFile -PathType Leaf) {
+                                $OutputFile = Join-Path -Path $Workspace.Work -ChildPath $Item.Output
+                                if ($Item.Output -and (Test-Path -LiteralPath $OutputFile -PathType Leaf)) {
                                     Copy-Item -LiteralPath $OutputFile -Destination $ArtifactDir
                                     $OutputText = [System.IO.File]::ReadAllText($OutputFile)
                                     if ($OutputText.Length -gt 65536) {
@@ -1297,6 +1526,9 @@ try {
                             $Entry = $Record.PSObject.Copy()
                             $Entry | Add-Member -NotePropertyName 'grade' -NotePropertyValue $GradeJson
                             $Entry | Add-Member -NotePropertyName 'output' -NotePropertyValue $OutputText
+                            if ($Item.Project) {
+                                $Entry | Add-Member -NotePropertyName 'changes' -NotePropertyValue $Changes
+                            }
                             $Entry | Add-Member -NotePropertyName 'model' -NotePropertyValue $Transcript.Model
                             Add-CacheRecord -Directory $CacheDir -Key $Key -Record $Entry
                         }
