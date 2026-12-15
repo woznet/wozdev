@@ -10,6 +10,9 @@ name: validate-plugins
 #    CLI upgrade that tightens a check is caught on the next run.
 # 3. Plugin descriptions are at most 500 characters, a limit Claude enforces
 #    on sync that `claude plugin validate` does not check.
+# 4. Skill eval files (evals/*.json) have the fields scripts/skill-eval reads,
+#    and no change edits a skill's evals together with its SKILL.md or
+#    references/, so a skill can never pass by weakening its own evals.
 #
 # Pinned to a claude-plugins-community commit (it has no releases); bump the
 # SHA to pick up newer checks.
@@ -46,6 +49,23 @@ jobs:
       - name: Check plugin description length (max 500 characters)
         if: ${{ !cancelled() }}
         run: bash .github/scripts/check-description-length.sh
+
+      - name: Check skill evals (schema, and evals changed apart from skill text)
+        if: ${{ !cancelled() }}
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = 'pull_request' ]; then
+            base="origin/$PR_BASE"
+          else
+            base="$PUSH_BEFORE"
+          fi
+          if [ "$base" = '0000000000000000000000000000000000000000' ]; then
+            base=''
+          fi
+          bash .github/scripts/check-skill-evals.sh "$base"
 
       - name: Validate every plugin (strict)
         if: ${{ !cancelled() }}
