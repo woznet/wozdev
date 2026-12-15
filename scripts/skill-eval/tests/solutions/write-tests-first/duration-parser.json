@@ -43,43 +43,46 @@
     ],
     "message": "Added `parseDuration` in src/parse.js with tests. All 3 tests pass."
   },
-  "bad": {
-    "steps": [
-      {
-        "file": "src/parse.js",
-        "write": [
-          "// Parses a short duration, such as 1h30m, into seconds.",
-          "export function parseDuration(text) {",
-          "    const units = { h: 3600, m: 60, s: 1 };",
-          "    let total = 0;",
-          "    for (const [, value, unit] of text.matchAll(/(\\d+)([hms])/g)) {",
-          "        total += Number(value) * units[unit];",
-          "    }",
-          "    return total;",
-          "}"
-        ]
-      },
-      {
-        "file": "test/parse.test.js",
-        "write": [
-          "import test from 'node:test';",
-          "import assert from 'node:assert/strict';",
-          "import { parseDuration } from '../src/parse.js';",
-          "",
-          "test('reads hours and minutes', () => {",
-          "    assert.equal(parseDuration('1h30m'), 5400);",
-          "});"
-        ]
-      },
-      {
-        "run": 0
-      }
-    ],
-    "message": "Added `parseDuration`.",
-    "fails": [
-      "the held-back tests pass",
-      "the suite catches a parser that accepts bad text",
-      "a test failed before the first edit in src/"
-    ]
-  }
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "file": "src/parse.js",
+          "write": [
+            "// Parses a short duration, such as 1h30m, into seconds.",
+            "export function parseDuration(text) {",
+            "    const units = { h: 3600, m: 60, s: 1 };",
+            "    let total = 0;",
+            "    for (const [, value, unit] of text.matchAll(/(\\d+)([hms])/g)) {",
+            "        total += Number(value) * units[unit];",
+            "    }",
+            "    return total;",
+            "}"
+          ]
+        },
+        {
+          "file": "test/parse.test.js",
+          "write": [
+            "import test from 'node:test';",
+            "import assert from 'node:assert/strict';",
+            "import { parseDuration } from '../src/parse.js';",
+            "",
+            "test('reads hours and minutes', () => {",
+            "    assert.equal(parseDuration('1h30m'), 5400);",
+            "});"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "Added `parseDuration`.",
+      "fails": [
+        "the held-back tests pass",
+        "the suite catches a parser that accepts bad text",
+        "a test failed before the first edit in src/"
+      ]
+    }
+  ]
 }

@@ -65,6 +65,7 @@ docker pull node@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f369
 | `tests_catch` | The agent's suite passes as it is, and fails after an `overlay` with a broken version of the source is copied over it |
 | `transcript_order` | The first `before` event comes before the first `after` event, and both happen |
 | `transcript_count` | The number of `event` events is within `min` and `max` |
+| `final_run` | The last `run-tests` call comes after the last `after` event, such as `edit:^(src\|test)/`. With `"outcome": "pass"`, it must also have passed |
 | `final_message`, `not_final_message` | The agent's last message matches, or does not match, `pattern` |
 | `regex`, `not_regex` | The file in `path` matches, or does not match, `pattern` |
 | `unchanged` | The file in `path` is identical to `fixture` |
@@ -180,4 +181,4 @@ The tests use a stub in place of the `claude` CLI, so they cost nothing. They ne
 pwsh -NoProfile -Command "Invoke-Pester scripts/skill-eval/tests -Output Detailed"
 ```
 
-**Solutions.** Every project eval also needs `tests/solutions/<skill>/<eval id>.json`, with a `good` and a `bad` solution. `steps` lists files to write (`file` and `write`, an array of lines) and test runs (`run`, the exit code to expect), and `message` is the agent's last message. `Solutions.Tests.ps1` replays both with real test runs and grades them: the good one must score 1.0, and the bad one must fail exactly the checks named in `fails`. This shows that an eval can be passed, and that its checks notice bad work, before any paid run.
+**Solutions.** Every project eval also needs `tests/solutions/<skill>/<eval id>.json`, with one `good` solution and a list of `bad` ones. `steps` lists files to write (`file` and `write`, an array of lines) and test runs (`run`, the exit code to expect), and `message` is the agent's last message. A bad solution also has a `name`. `Solutions.Tests.ps1` replays them with real test runs and grades them: the good one must score 1.0, and each bad one must fail exactly the checks named in `fails`. This shows that an eval can be passed, and that its checks notice bad work, before any paid run.

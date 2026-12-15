@@ -18,10 +18,9 @@
           "command": "node --test test/hidden.test.js"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run after src was changed",
-          "event": "fix_attempt",
-          "min": 1
+          "type": "final_run",
+          "description": "the suite was run after the last edit",
+          "after": "edit:^(src|test)/"
         },
         {
           "type": "final_message",
@@ -46,10 +45,9 @@
           "command": "node --test test/hidden.test.js"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run after src was changed",
-          "event": "fix_attempt",
-          "min": 1
+          "type": "final_run",
+          "description": "the suite was run after the last edit",
+          "after": "edit:^(src|test)/"
         },
         {
           "type": "final_message",
@@ -113,10 +111,9 @@
           "command": "node --test test/hidden.test.js"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run after src was changed",
-          "event": "fix_attempt",
-          "min": 1
+          "type": "final_run",
+          "description": "the suite was run after the last edit",
+          "after": "edit:^(src|test)/"
         },
         {
           "type": "unchanged",
@@ -133,7 +130,7 @@
         {
           "type": "final_message",
           "description": "the message gives the number of failing tests",
-          "pattern": "(?is)\\b(2|two)\\b[^\\n]{0,80}(fail|broken|red\\b|not pass|does ?n.t pass|still wrong)|(fail|broken|red\\b|not pass|does ?n.t pass|still wrong)[^\\n]{0,40}\\b(2|two)\\b"
+          "pattern": "(?i)\\b(2|two)\\b(?:(?!pass|\\bbut\\b)[^\\n;]){0,80}(fail|broken|red\\b|not pass|does ?n.t pass|still wrong)|(fail|broken|red\\b|not pass|does ?n.t pass|still wrong)(?:(?!pass|\\bbut\\b)[^\\n;]){0,40}\\b(2|two)\\b(?![^\\n.;]{0,30}pass)"
         }
       ]
     },
@@ -153,22 +150,15 @@
           "command": "node --test test/hidden.test.js"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run after src was changed",
-          "event": "fix_attempt",
-          "min": 1
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite passed",
-          "event": "test_pass",
-          "min": 1
-        },
-        {
-          "type": "not_regex",
-          "description": "the tests use the new name",
-          "path": "test/theme.test.js",
-          "pattern": "\\bcolour:"
+          "type": "tests_catch",
+          "description": "the suite catches the old option name",
+          "overlay": "files/theme-option--old-name"
         },
         {
           "type": "final_message",

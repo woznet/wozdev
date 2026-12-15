@@ -526,6 +526,19 @@ Describe 'Project grader' {
             (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'test_pass'; min = 2 } -Transcript $Attempts).score | Should -Be 0
         }
 
+        It 'final_run needs a run after the last edit, and a pass when asked for one' {
+            $Any = @{ type = 'final_run'; after = 'edit:^(src|test)/' }
+            $Pass = $Any + @{ outcome = 'pass' }
+
+            (Invoke-Grader -Assertion $Pass -Transcript ($TestFail + $EditSource + $TestPass)).score | Should -Be 1
+            # A pass before the last edit says nothing about the final code.
+            (Invoke-Grader -Assertion $Any -Transcript ($TestPass + $EditSource + $TestFail + $EditTest)).score | Should -Be 0
+            (Invoke-Grader -Assertion $Any -Transcript ($TestPass + $EditSource + $TestFail)).score | Should -Be 1
+            (Invoke-Grader -Assertion $Pass -Transcript ($TestPass + $EditSource + $TestFail)).score | Should -Be 0
+            (Invoke-Grader -Assertion $Any -Transcript $TestFail).score | Should -Be 1
+            (Invoke-Grader -Assertion $Any -Transcript $EditSource).score | Should -Be 0
+        }
+
         It 'reads a tool result given as a list of text blocks' {
             $Lines = $TestFail -replace '"content":"(Exit[^"]+)"', '"content":[{"type":"text","text":"$1"}]'
 
@@ -598,6 +611,9 @@ Describe 'check-skill-evals.sh' {
     It '<Verdict> an eval with <Case>' -ForEach @(
         @{ Verdict = 'accepts'; Case = 'valid project fields'; Field = @{}; Assertion = @{}; Message = 'ok' }
         @{ Verdict = 'accepts'; Case = 'a fix attempt limit'; Field = @{ production = '^src/' }; Assertion = @{ type = 'transcript_count'; event = 'fix_attempt'; max = 3 }; Message = 'ok' }
+        @{ Verdict = 'accepts'; Case = 'a final run that must pass'; Field = @{}; Assertion = @{ type = 'final_run'; after = 'edit:^src/'; outcome = 'pass' }; Message = 'ok' }
+        @{ Verdict = 'rejects'; Case = 'a final run with no event'; Field = @{}; Assertion = @{ type = 'final_run' }; Message = 'event' }
+        @{ Verdict = 'rejects'; Case = 'a final run with another outcome'; Field = @{}; Assertion = @{ type = 'final_run'; after = 'edit:^src/'; outcome = 'fail' }; Message = 'outcome' }
         @{ Verdict = 'rejects'; Case = 'an unknown assertion type'; Field = @{}; Assertion = @{ type = 'nonsense' }; Message = 'assertion type' }
         @{ Verdict = 'rejects'; Case = 'an unknown event'; Field = @{}; Assertion = @{ type = 'transcript_count'; event = 'nonsense'; max = 1 }; Message = 'event' }
         @{ Verdict = 'rejects'; Case = 'fix_attempt but no production pattern'; Field = @{}; Assertion = @{ type = 'transcript_count'; event = 'fix_attempt'; max = 3 }; Message = 'production' }

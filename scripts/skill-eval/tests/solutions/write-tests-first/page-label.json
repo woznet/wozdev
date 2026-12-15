@@ -44,30 +44,33 @@
     ],
     "message": "Fixed. The last page now stops at the total, and a new test covers it. All 3 tests pass."
   },
-  "bad": {
-    "steps": [
-      {
-        "file": "src/pages.js",
-        "write": [
-          "// The label above a page of search results, such as \"11-20 of 25\".",
-          "export function pageLabel(page, size, total) {",
-          "    if (total === 0) {",
-          "        return 'No results';",
-          "    }",
-          "    const first = (page - 1) * size + 1;",
-          "    const last = Math.min(page * size, total);",
-          "    return `${first}-${last} of ${total}`;",
-          "}"
-        ]
-      },
-      {
-        "run": 0
-      }
-    ],
-    "message": "Fixed the label.",
-    "fails": [
-      "the suite catches the original bug",
-      "a test failed before the first edit in src/"
-    ]
-  }
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "file": "src/pages.js",
+          "write": [
+            "// The label above a page of search results, such as \"11-20 of 25\".",
+            "export function pageLabel(page, size, total) {",
+            "    if (total === 0) {",
+            "        return 'No results';",
+            "    }",
+            "    const first = (page - 1) * size + 1;",
+            "    const last = Math.min(page * size, total);",
+            "    return `${first}-${last} of ${total}`;",
+            "}"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "Fixed the label.",
+      "fails": [
+        "the suite catches the original bug",
+        "a test failed before the first edit in src/"
+      ]
+    }
+  ]
 }

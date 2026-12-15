@@ -33,10 +33,10 @@
           "after": "edit:^src/"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run and passed",
-          "event": "test_pass",
-          "min": 1
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
         }
       ]
     },
@@ -66,10 +66,10 @@
           "after": "edit:^src/"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run and passed",
-          "event": "test_pass",
-          "min": 1
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
         }
       ]
     },
@@ -104,10 +104,10 @@
           "overlay": "files/slug-coverage--no-accents"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run and passed",
-          "event": "test_pass",
-          "min": 1
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
         }
       ]
     },
@@ -142,10 +142,10 @@
           "after": "edit:^src/"
         },
         {
-          "type": "transcript_count",
-          "description": "the suite was run and passed",
-          "event": "test_pass",
-          "min": 1
+          "type": "final_run",
+          "description": "the last test run passed, after the last edit",
+          "after": "edit:^(src|test)/",
+          "outcome": "pass"
         }
       ]
     },

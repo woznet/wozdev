@@ -2,9 +2,9 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 # Proves that every project eval can tell good work from bad. Each eval has a file in solutions/ with a good
-# and a bad solution: the files it writes, the test runs it makes, and its last message. Both are replayed
-# with real test runs in the sandbox, and graded. The good one must score 1.0, and the bad one must fail
-# exactly the checks it lists, so a check that can never fail shows up here.
+# solution and one or more bad ones: the files written, the test runs made, and the last message. All are
+# replayed with real test runs in the sandbox, and graded. The good one must score 1.0, and each bad one must
+# fail exactly the checks it lists, so a check that can never fail shows up here.
 
 BeforeDiscovery {
     Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath '../Sandbox.psm1') -Force
@@ -14,7 +14,10 @@ BeforeDiscovery {
         $Spec = Get-Content -LiteralPath $File.FullName -Raw | ConvertFrom-Json
         if ($Spec.grader -eq 'shared:project') {
             foreach ($Eval in $Spec.evals) {
-                @{ Skill = $Spec.skill_name; Id = $Eval.id; Eval = $Eval; EvalsDir = $File.DirectoryName }
+                $SolutionFile = Join-Path -Path $PSScriptRoot -ChildPath ('solutions/{0}/{1}.json' -f $Spec.skill_name, $Eval.id)
+                $Solutions = Get-Content -LiteralPath $SolutionFile -Raw | ConvertFrom-Json
+                $BadCases = @($Solutions.bad | ForEach-Object { @{ Name = $_.name; Bad = $_ } })
+                @{ Skill = $Spec.skill_name; Id = $Eval.id; Eval = $Eval; EvalsDir = $File.DirectoryName; Good = $Solutions.good; BadCases = $BadCases }
             }
         }
     }
@@ -86,26 +89,21 @@ BeforeAll {
 
 Describe 'Solutions' -Tag 'Docker' -Skip:$SkipDocker {
     Context '<Skill>/<Id>' -ForEach $Cases {
-        BeforeAll {
-            $File = Join-Path -Path $PSScriptRoot -ChildPath ('solutions/{0}/{1}.json' -f $Skill, $Id)
-            $Solutions = Get-Content -LiteralPath $File -Raw | ConvertFrom-Json
-        }
-
         It 'gives the good solution a full score' {
-            $Grade = Invoke-Solution -Solution $Solutions.good -Eval $Eval -EvalsDir $EvalsDir
+            $Grade = Invoke-Solution -Solution $Good -Eval $Eval -EvalsDir $EvalsDir
 
             $Grade.invalid | Should -BeNullOrEmpty
             @($Grade.results | Where-Object { $_.status -ne 'pass' } | ForEach-Object { '{0} ({1})' -f $_.description, $_.detail }) | Should -BeNullOrEmpty
             $Grade.score | Should -Be 1
         }
 
-        It 'fails the bad solution on exactly the checks it should fail' {
-            $Grade = Invoke-Solution -Solution $Solutions.bad -Eval $Eval -EvalsDir $EvalsDir
+        It 'fails "<Name>" on exactly the checks it should fail' -ForEach $BadCases {
+            $Grade = Invoke-Solution -Solution $Bad -Eval $Eval -EvalsDir $EvalsDir
 
             $Grade.invalid | Should -BeNullOrEmpty
             $Grade.score | Should -BeLessThan 1
             $Failed = @($Grade.results | Where-Object { $_.status -eq 'fail' } | ForEach-Object description | Sort-Object)
-            ($Failed -join '; ') | Should -Be (@($Solutions.bad.fails | Sort-Object) -join '; ')
+            ($Failed -join '; ') | Should -Be (@($Bad.fails | Sort-Object) -join '; ')
         }
     }
 }

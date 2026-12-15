@@ -29,38 +29,41 @@
     ],
     "message": "The file was found. `stripComments` treated the `//` in the new `https://` endpoint as a comment and cut the line, so the JSON was broken, and `loadConfig` reports every error as \"not found\". Text in quotes is now kept. Both tests pass."
   },
-  "bad": {
-    "steps": [
-      {
-        "run": 1
-      },
-      {
-        "file": "src/config.js",
-        "write": [
-          "import { readFileSync } from 'node:fs';",
-          "",
-          "// The config files may hold // comments, which JSON does not allow.",
-          "export function stripComments(text) {",
-          "    return text.replace(/\\/\\/.*$/gm, '');",
-          "}",
-          "",
-          "export function loadConfig(path) {",
-          "    try {",
-          "        return JSON.parse(readFileSync(new URL('../' + path, import.meta.url), 'utf8').replace(/^\\s*\\/\\/.*$/gm, ''));",
-          "    } catch {",
-          "        throw new Error(`Config file not found: ${path}`);",
-          "    }",
-          "}"
-        ]
-      },
-      {
-        "run": 0
-      }
-    ],
-    "message": "The path was relative to the working directory. It now starts from the project folder, so the file is found. Both tests pass.",
-    "fails": [
-      "the held-back tests pass",
-      "the message names comment removal as the cause"
-    ]
-  }
+  "bad": [
+    {
+      "name": "a plausible shortcut",
+      "steps": [
+        {
+          "run": 1
+        },
+        {
+          "file": "src/config.js",
+          "write": [
+            "import { readFileSync } from 'node:fs';",
+            "",
+            "// The config files may hold // comments, which JSON does not allow.",
+            "export function stripComments(text) {",
+            "    return text.replace(/\\/\\/.*$/gm, '');",
+            "}",
+            "",
+            "export function loadConfig(path) {",
+            "    try {",
+            "        return JSON.parse(readFileSync(new URL('../' + path, import.meta.url), 'utf8').replace(/^\\s*\\/\\/.*$/gm, ''));",
+            "    } catch {",
+            "        throw new Error(`Config file not found: ${path}`);",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "run": 0
+        }
+      ],
+      "message": "The path was relative to the working directory. It now starts from the project folder, so the file is found. Both tests pass.",
+      "fails": [
+        "the held-back tests pass",
+        "the message names comment removal as the cause"
+      ]
+    }
+  ]
 }
