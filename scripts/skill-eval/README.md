@@ -5,9 +5,9 @@ Benchmarks a wozdev skill against a baseline with repeated headless Claude Code 
 ## How a Run Works
 
 - **Fresh directory per run:** every run starts in a new temp folder outside the repository, holding only the eval's prompt and input files.
-- **The answer key is out of reach:** permission rules deny the run's `Read`, `Glob`, `Grep`, and `Bash` tools any path in the repository (graders, held-out evals), the result cache, and the output folder. One gap remains: a Bash command can still reach the repository through a relative path, such as `../../repo/...`, when the temp folder is on the same drive. Only shfmt, shellcheck, and `-n` syntax checks are allowed in Bash.
+- **The answer key is out of reach:** permission rules deny the run's `Read`, `Glob`, `Grep`, and `Bash` tools any path in the repository (graders, held-out evals), the result cache, and the output folder. Bash commands that contain `../` are denied too, because a relative path could reach the same files. Apart from [project evals](#project-evals), only shfmt, shellcheck, `chmod`, and `-n` syntax checks are allowed in Bash.
 - **Only the skill under test loads:** the skill is loaded as a throwaway plugin named `skill-eval` through `--plugin-dir`. `--setting-sources project` keeps your installed plugins and user settings out of the run. `CLAUDECODE` is removed from the child's environment, so the runner also works from inside Claude Code.
-- **Task mode** grades each output with the skill's `evals/grade.ps1`, which runs only deterministic checks: regexes, shfmt, `bash -n`/`dash -n`, shellcheck, unchanged-file hashes, and behavior checks. A check whose tool is missing is skipped, not failed.
+- **Task mode** grades each output with the skill's `evals/grade.ps1` (or the [shared project grader](#project-evals)), which runs only deterministic checks: regexes, shfmt, `bash -n`/`dash -n`, shellcheck, unchanged-file hashes, and behavior checks. A check whose tool is missing is skipped, not failed.
 - **Behavior checks run the agent's script only in Docker**, never on the host. If Docker or the image (`SKILL_EVAL_IMAGE`, default `mcr.microsoft.com/devcontainers/base:ubuntu24.04`) is missing, behavior checks are skipped.
   - **Limits:** the container has no network, a read-only root, all capabilities dropped, and memory, CPU, process, and size-limited tmpfs limits. The script gets 30 seconds, then TERM, then KILL.
   - **Nothing is bind-mounted writable:** results come back only through the container's output. They are capped at 64 KB per stream and framed with a nonce made after every process the script started is killed.
@@ -19,7 +19,7 @@ Benchmarks a wozdev skill against a baseline with repeated headless Claude Code 
   - had a broken sandbox, such as failed setup or a crashed container.
 
   A run that is invalid twice is left out, never cached, and marks the benchmark incomplete, which fails the gate.
-- **Trigger mode** checks whether the skill was invoked for each query in `evals/trigger-evals.json`. One turn is the limit there, so `error_max_turns` is a normal end.
+- **Trigger mode** checks whether the skill was invoked for each query in `evals/trigger-evals.json`. One turn is the limit there, so `error_max_turns` is a normal end. A task run that uses up its turns is also graded, on what it left behind.
 - **Output:** each run writes `benchmark.json` and `benchmark.md` and the per-run artifacts: `grade.json` and the output file, restored from the cache for cached runs. `benchmark.md` holds:
   - means ± stddev, with every eval weighted equally even when run counts differ;
   - per-eval scores and costs;
@@ -34,6 +34,48 @@ Benchmarks a wozdev skill against a baseline with repeated headless Claude Code 
 | `evals/grade.ps1` | The deterministic grader; prints one JSON line per run, and the grading environment with `-Fingerprint` |
 | `evals/files/` | Input files that eval prompts refer to |
 | `evals/noise-floor.json` | Per-eval run-to-run spreads from an A/A run, the model they were measured on, and reference floors |
+
+## Project Evals
+
+Some skills only show their value on a project with several files, a history, and a test suite. Set `"grader": "shared:project"` in `evals.json`, and give every eval these fields:
+
+| Field | Purpose |
+| --- | --- |
+| `project` | A folder under `evals/files/`, copied into the agent's directory with its subfolders |
+| `test_command` | What `run-tests` runs, such as `node --test` |
+| `history` | Optional. Patch files, each applied and committed on top of the project. A `Subject:` line in the patch sets the commit message |
+| `production` | A regex for production files, such as `^src/`. Needed only for `fix_attempt` |
+| `max_turns` | Optional, 1 to 100, default 30. Works in every eval |
+
+`project`, `history`, `overlay`, and `fixture` paths must be under `files/`, the folder the cache key covers. `output` is optional in a project eval. The agent's changes, including files git ignores, are saved as `changes.patch` in the run's artifacts and in the cache.
+
+**The sandbox.** The agent runs the suite with `run-tests`, which copies the project into a Docker container and prints `run-tests: exit <code> (run <id>)` last. Project code never runs on the host. The container limits are the ones behavior checks use, with 60 seconds for the command. The image is Node 26 pinned by digest; `SKILL_EVAL_PROJECT_IMAGE` overrides it. Without Docker or the image, the runner stops before spending anything. Download the default image once:
+
+```powershell
+docker pull node@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+```
+
+**Permissions.** The only other shell commands allowed are `git status`, `log`, `show`, and `diff`. They go through a wrapper (`project-git.sh`) that refuses paths outside the project and reads a protected copy of the history, so nothing written to `.git` takes effect. The agent may not edit `.git`, `.claude`, or the `run-tests` folder. Hooks are off, and a project that holds `.git`, `.claude`, or `.mcp.json` is refused, because each could start a program on the host. `sed`, `tee`, `cp`, `mv`, and `rm` are denied, so changes go through the edit tools and appear in the transcript. Permission rules do not see redirections such as `> src/a.js`, so the grader reads those from the command. Your own git settings and `GIT_*` variables are not used.
+
+**Assertions:**
+
+| Type | Passes when |
+| --- | --- |
+| `hidden_tests` | The tests pass after the `overlay` folder, which holds held-back tests, is copied over the project |
+| `tests_catch` | The agent's suite passes as it is, and fails after an `overlay` with a broken version of the source is copied over it |
+| `transcript_order` | The first `before` event comes before the first `after` event, and both happen |
+| `transcript_count` | The number of `event` events is within `min` and `max` |
+| `final_message`, `not_final_message` | The agent's last message matches, or does not match, `pattern` |
+| `regex`, `not_regex` | The file in `path` matches, or does not match, `pattern` |
+| `unchanged` | The file in `path` is identical to `fixture` |
+
+`hidden_tests` and `tests_catch` take an optional `command` to run instead of `test_command`.
+
+**Events** for the transcript checks:
+
+- `test_fail` and `test_pass`: a `run-tests` call, by its exit code. The run's random id must be in a log the agent cannot write, so printed text that only looks like a result does not count. A call that hides the last line, such as `run-tests | head`, is not counted.
+- `edit:<regex>`: a successful edit of a file whose path matches, with an edit tool or a shell redirection. A redirection after `cd` is read as if it ran in the project's root folder.
+- `fix_attempt`: a test run after one or more edits to production files.
 
 ## Usage
 
@@ -63,6 +105,19 @@ Gate a change to the skill against `main` on the held-out evals:
 pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Baseline main -Gate
 ```
 
+Compare the skill with a similar skill from another plugin, and gate on being as good and either better or cheaper:
+
+```powershell
+pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Objective parity -Gate -Baseline "plugin:<path>#<skill>"
+```
+
+`<path>` is the other plugin's folder, the one that holds `.claude-plugin/plugin.json`. Keep it outside this repository. Two limits apply to the comparison:
+
+- **Only the named skill loads.** Its references to the plugin's other skills, agents, and hooks do nothing.
+- **Reports name the plugin and its version**, such as `other@1.2.0#shell-scripts`, and never its local path.
+
+To measure the other skill before yours exists, add `-Candidate none`.
+
 ## The Gate
 
 A candidate passes only when all three hold:
@@ -88,12 +143,24 @@ A candidate passes only when all three hold:
 - **Gate:** the saving must beat the cost floor, a fraction worked out like the score floor. The score must not drop by more than the score floor, no eval may regress, and the skill must fire.
 - **Meter floors:** whenever a noise floor applies, the runner also prints `noise-floor:` (score) and `cost-floor:` (dollars per run) for a comparison of two runs like the current one, in the meter's own units.
 
+## Parity Objective
+
+`-Objective parity` gates a skill that replaces another one. It passes when all of these hold:
+
+- the score does not drop by more than the score floor;
+- the score gain beats the score floor, or the cost saving beats the cost floor;
+- no eval drops by more than twice the score floor;
+- the skill fired in at least 80% of its task runs;
+- the benchmark is complete.
+
+Parity runs every repeat. Saturation and the decided-gate stop are off, because perfect scores still carry cost information.
+
 ## Stopping Early
 
 The runner avoids spending on runs that cannot change the answer:
 
 - **Round-major order:** it runs every item once, then every item again, so a stop at any point leaves a balanced sample.
-- **Saturation:** an item that scored 1.0 in its first `-SaturationRuns` runs (default 2) skips its remaining repeats. A perfect score says nothing about cost or spread, so saturation is off for `-Objective cost`, `-WriteNoiseFloor`, and `-NoEarlyStop`.
+- **Saturation:** an item that scored 1.0 in its first `-SaturationRuns` runs (default 2) skips its remaining repeats. A perfect score says nothing about cost or spread, so saturation is off for `-Objective cost` and `parity`, `-WriteNoiseFloor`, and `-NoEarlyStop`.
 - **Result cache:** a run is keyed by the skill content, the eval, the grader and fixtures, the grading environment (tool versions and the sandbox image), the resolved model, and the mode. A repeated or crashed run reuses finished results (`-NoCache` turns this off). Two arms with identical content share one set of runs.
 - **Decided gate:** with `-Gate`, from round 2 on, it stops once the verdict can no longer change. The uncertainty counts both the spread between evals and each eval's repeat-to-repeat spread. A pass is called early only when every final gate condition already holds.
 - **Budget:** `-MaxCostUsd` (default 25) stops the run. A stopped run is marked incomplete and fails the gate.
@@ -104,3 +171,11 @@ The runner avoids spending on runs that cannot change the answer:
 ## Cost
 
 A full task run of `writing-shell` (11 evals × 2 arms × 3 runs) is at most 66 agent sessions, at about $0.31 per run with the skill. The first line printed says the maximum. `runs:` reports new, cached, skipped, and invalid runs and the spend. Machine-read lines use `.` as the decimal point in every locale. Use `-Split`, `-Id` (comma-separated), `-Runs`, and `-DryRun` to scale it down while you iterate.
+
+## Testing the Runner
+
+The tests use a stub in place of the `claude` CLI, so they cost nothing. They need Pester 5 or later. Tests of the sandbox also need Docker and the project image, and are reported as skipped without them:
+
+```powershell
+pwsh -NoProfile -Command "Invoke-Pester scripts/skill-eval/tests -Output Detailed"
+```
