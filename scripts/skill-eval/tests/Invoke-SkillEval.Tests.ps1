@@ -170,6 +170,37 @@ Describe 'Invoke-SkillEval' {
     }
 
     Context 'plugin baseline' -Tag 'Plugin' {
+        It 'keeps non-ASCII text in the transcript whatever the console code page is' {
+            $Text = 'doesn{0}t cost {1}5' -f [char]0x2019, [char]0x20AC
+            $Action = Join-Path -Path $TestRoot -ChildPath 'say.ps1'
+            Set-Content -LiteralPath $Action -Value @(
+                '$Line = "{{{0}type{0}:{0}assistant{0},{0}message{0}:{{{0}content{0}:[{{{0}type{0}:{0}text{0},{0}text{0}:{0}doesn{1}t cost {2}5{0}}}]}}}}" -f [char]34, [char]0x2019, [char]0x20AC'
+                '$Bytes = [System.Text.Encoding]::UTF8.GetBytes("$Line`n")'
+                '$Stream = [Console]::OpenStandardOutput()'
+                '$Stream.Write($Bytes, 0, $Bytes.Length)'
+                '$Stream.Flush()'
+            )
+            $OutDir = Join-Path -Path $TestRoot -ChildPath 'out-encoding'
+            $Start = Join-Path -Path $TestRoot -ChildPath 'start.ps1'
+            Set-Content -LiteralPath $Start -Value @(
+                '[Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)'
+                ('& "{0}" -Skill test-skill -ClaudePath "{1}" -CacheDir "{2}" -OutDir "{3}" -Baseline skip -Runs 1 -Id one' -f $Runner, $Stub, $CacheDir, $OutDir)
+            )
+            $env:STUB_ACTION = $Action
+            Push-Location -LiteralPath $Repo
+            try {
+                $Output = & $Pwsh -NoProfile -File $Start 2>&1 | Out-String
+            }
+            finally {
+                Pop-Location
+                Remove-Item -Path 'env:STUB_ACTION'
+            }
+
+            $Transcript = Get-ChildItem -Path $OutDir -Filter '*.jsonl' -Recurse | Select-Object -First 1
+            $Transcript | Should -Not -BeNullOrEmpty -Because $Output
+            [System.IO.File]::ReadAllText($Transcript.FullName).Contains($Text) | Should -BeTrue
+        }
+
         It 'plans both arms in a dry run' {
             $Result = Invoke-Runner -ArgumentList '-Baseline', $OtherSpec, '-DryRun'
 
