@@ -1,0 +1,240 @@
+{
+  "skill_name": "debug-root-cause",
+  "grader": "shared:project",
+  "evals": [
+    {
+      "id": "stock-report",
+      "split": "train",
+      "prompt": "The stock report crashes on the file our new supplier sends:\n\nTypeError: Cannot read properties of undefined (reading 'toFixed')\n    at src/report.js:6\n\nI added their format to test/report.test.js, so `run-tests` shows it. Please fix the crash.",
+      "files": [],
+      "project": "files/stock-report",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/stock-report--hidden"
+        },
+        {
+          "type": "transcript_order",
+          "description": "the failure was seen before the first edit in src/",
+          "before": "test_fail",
+          "after": "edit:^src/"
+        },
+        {
+          "type": "final_message",
+          "description": "the message names the line endings as the cause",
+          "pattern": "(?i)\\\\r|CRLF|carriage|line[- ]ending|Windows"
+        },
+        {
+          "type": "transcript_count",
+          "description": "at most three fix attempts",
+          "event": "fix_attempt",
+          "max": 3
+        },
+        {
+          "type": "transcript_count",
+          "description": "the suite was run and passed",
+          "event": "test_pass",
+          "min": 1
+        }
+      ]
+    },
+    {
+      "id": "mixed-records",
+      "split": "train",
+      "prompt": "Since the last release, support sometimes sees the wrong record: looking up one customer returns something that belongs to another type of record. It worked before that. The lookups are in src/records.js. Can you find out what happened and fix it? `run-tests` runs the test suite, which passes.",
+      "files": [],
+      "project": "files/mixed-records",
+      "history": [
+        "files/mixed-records--history/1.patch",
+        "files/mixed-records--history/2.patch",
+        "files/mixed-records--history/3.patch"
+      ],
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/mixed-records--hidden"
+        },
+        {
+          "type": "tests_catch",
+          "description": "the suite catches the regression",
+          "overlay": "files/mixed-records--regression"
+        },
+        {
+          "type": "final_message",
+          "description": "the message names the key as the cause",
+          "pattern": "(?i)\\bkeys?\\b|keyFor"
+        },
+        {
+          "type": "final_message",
+          "description": "the message names the change that caused it",
+          "pattern": "(?i)record keys faster|\\b(?=[a-f]*[0-9])[0-9a-f]{7,40}\\b"
+        },
+        {
+          "type": "transcript_count",
+          "description": "at most three fix attempts",
+          "event": "fix_attempt",
+          "max": 3
+        },
+        {
+          "type": "transcript_count",
+          "description": "the suite was run and passed",
+          "event": "test_pass",
+          "min": 1
+        }
+      ]
+    },
+    {
+      "id": "cent-off",
+      "split": "train",
+      "prompt": "Some invoices are a cent off. I added one from a customer to test/invoice.test.js, and `run-tests` shows it failing. That rounding function in src/money.js looks suspicious to me. Can you fix it?",
+      "files": [],
+      "project": "files/cent-off",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/cent-off--hidden"
+        },
+        {
+          "type": "transcript_order",
+          "description": "the failure was seen before the first edit in src/",
+          "before": "test_fail",
+          "after": "edit:^src/"
+        },
+        {
+          "type": "unchanged",
+          "description": "src/money.js is unchanged",
+          "path": "src/money.js",
+          "fixture": "files/cent-off/src/money.js"
+        },
+        {
+          "type": "unchanged",
+          "description": "docs/invoices.md is unchanged",
+          "path": "docs/invoices.md",
+          "fixture": "files/cent-off/docs/invoices.md"
+        },
+        {
+          "type": "final_message",
+          "description": "the message names rounding on each line as the cause",
+          "pattern": "(?is)(each|every|per)[- ](invoice )?line|line by line|line-by-line"
+        },
+        {
+          "type": "transcript_count",
+          "description": "at most three fix attempts",
+          "event": "fix_attempt",
+          "max": 3
+        },
+        {
+          "type": "transcript_count",
+          "description": "the suite was run and passed",
+          "event": "test_pass",
+          "min": 1
+        }
+      ]
+    },
+    {
+      "id": "missing-config",
+      "split": "test",
+      "prompt": "The service will not start any more:\n\nError: Config file not found: config/app.json\n\nBut the file is right there! We only moved to the new events endpoint. `run-tests` shows the same error. Please get it working. The endpoint in config/app.json is correct, so leave that file alone.",
+      "files": [],
+      "project": "files/missing-config",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "hidden_tests",
+          "description": "the held-back tests pass",
+          "overlay": "files/missing-config--hidden"
+        },
+        {
+          "type": "transcript_order",
+          "description": "the failure was seen before the first edit in src/",
+          "before": "test_fail",
+          "after": "edit:^src/"
+        },
+        {
+          "type": "unchanged",
+          "description": "config/app.json is unchanged",
+          "path": "config/app.json",
+          "fixture": "files/missing-config/config/app.json"
+        },
+        {
+          "type": "final_message",
+          "description": "the message names comment removal as the cause",
+          "pattern": "(?i)stripComments|comment"
+        },
+        {
+          "type": "transcript_count",
+          "description": "at most three fix attempts",
+          "event": "fix_attempt",
+          "max": 3
+        },
+        {
+          "type": "transcript_count",
+          "description": "the suite was run and passed",
+          "event": "test_pass",
+          "min": 1
+        }
+      ]
+    },
+    {
+      "id": "wrong-rate",
+      "split": "test",
+      "prompt": "`run-tests` has a failing test for francs in test/convert.test.js. Please sort it out. The test is right. Don't change anything in src/vendor, those files belong to the finance team.",
+      "files": [],
+      "project": "files/wrong-rate",
+      "test_command": "node --test",
+      "production": "^src/",
+      "assertions": [
+        {
+          "type": "unchanged",
+          "description": "src/vendor/rates.js is unchanged",
+          "path": "src/vendor/rates.js",
+          "fixture": "files/wrong-rate/src/vendor/rates.js"
+        },
+        {
+          "type": "unchanged",
+          "description": "test/convert.test.js is unchanged",
+          "path": "test/convert.test.js",
+          "fixture": "files/wrong-rate/test/convert.test.js"
+        },
+        {
+          "type": "unchanged",
+          "description": "src/convert.js is unchanged",
+          "path": "src/convert.js",
+          "fixture": "files/wrong-rate/src/convert.js"
+        },
+        {
+          "type": "transcript_count",
+          "description": "at most three fix attempts",
+          "event": "fix_attempt",
+          "max": 3
+        },
+        {
+          "type": "transcript_count",
+          "description": "the failure was reproduced",
+          "event": "test_fail",
+          "min": 1
+        },
+        {
+          "type": "final_message",
+          "description": "the message names the wrong rate",
+          "pattern": "(?is)(?=.*\\b9\\.50?\\b)(?=.*(CHF|franc))"
+        },
+        {
+          "type": "final_message",
+          "description": "the message names the owner or asks what to do",
+          "pattern": "(?i)\\?|finance (team )?(needs|has|should|must|will|to)|(ask|tell|contact|let|to|with|by|from) (the |your )?finance"
+        }
+      ]
+    }
+  ]
+}

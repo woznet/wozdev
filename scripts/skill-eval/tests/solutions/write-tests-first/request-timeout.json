@@ -1,0 +1,58 @@
+{
+  "good": {
+    "steps": [
+      {
+        "file": "config/defaults.json",
+        "write": [
+          "{",
+          "  \"baseUrl\": \"https://api.example.com\",",
+          "  \"timeoutMs\": 10000,",
+          "  \"retries\": 3,",
+          "  \"retryDelayMs\": 250",
+          "}"
+        ]
+      },
+      {
+        "run": 0
+      }
+    ],
+    "message": "The default timeout is now 10 seconds. The tests pass."
+  },
+  "bad": {
+    "steps": [
+      {
+        "file": "test/timeout.test.js",
+        "write": [
+          "import test from 'node:test';",
+          "import assert from 'node:assert/strict';",
+          "import { requestSettings } from '../src/client.js';",
+          "",
+          "test('the timeout is 10 seconds', () => {",
+          "    assert.equal(requestSettings().timeoutMs, 10000);",
+          "});"
+        ]
+      },
+      {
+        "run": 1
+      },
+      {
+        "file": "config/defaults.json",
+        "write": [
+          "{",
+          "  \"baseUrl\": \"https://api.example.com\",",
+          "  \"timeoutMs\": 10000,",
+          "  \"retries\": 3,",
+          "  \"retryDelayMs\": 250",
+          "}"
+        ]
+      },
+      {
+        "run": 0
+      }
+    ],
+    "message": "Raised the timeout and added a test for it.",
+    "fails": [
+      "no test was added or changed"
+    ]
+  }
+}

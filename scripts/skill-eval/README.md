@@ -179,3 +179,5 @@ The tests use a stub in place of the `claude` CLI, so they cost nothing. They ne
 ```powershell
 pwsh -NoProfile -Command "Invoke-Pester scripts/skill-eval/tests -Output Detailed"
 ```
+
+**Solutions.** Every project eval also needs `tests/solutions/<skill>/<eval id>.json`, with a `good` and a `bad` solution. `steps` lists files to write (`file` and `write`, an array of lines) and test runs (`run`, the exit code to expect), and `message` is the agent's last message. `Solutions.Tests.ps1` replays both with real test runs and grades them: the good one must score 1.0, and the bad one must fail exactly the checks named in `fails`. This shows that an eval can be passed, and that its checks notice bad work, before any paid run.

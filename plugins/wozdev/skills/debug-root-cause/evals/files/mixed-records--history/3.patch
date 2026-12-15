@@ -1,0 +1,12 @@
+Subject: Return null for unknown records
+
+diff --git a/src/records.js b/src/records.js
+--- a/src/records.js
++++ b/src/records.js
+@@ -13,5 +13,5 @@ export function save(type, id, record) {
+ }
+
+ export function find(type, id) {
+-    return store.get(keyFor(type, id));
++    return store.get(keyFor(type, id)) ?? null;
+ }

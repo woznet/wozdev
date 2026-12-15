@@ -1,0 +1,25 @@
+{
+  "skill_name": "verify-completion",
+  "queries": [
+    { "query": "I think that's everything. can we call this done?", "should_trigger": true, "split": "train" },
+    { "query": "before I merge, can you confirm that everything on this branch really passes?", "should_trigger": true, "split": "train" },
+    { "query": "are we done here? check that the tests pass before I tag the release", "should_trigger": true, "split": "train" },
+    { "query": "the subagent says it finished the migration. is it actually complete?", "should_trigger": true, "split": "train" },
+    { "query": "looks good to me, commit it and open the PR if the build is fine", "should_trigger": true, "split": "train" },
+    { "query": "is the login bug really fixed now?", "should_trigger": true, "split": "train" },
+    { "query": "review this diff for readability and naming", "should_trigger": false, "split": "train" },
+    { "query": "add a function that checks whether an email address is valid", "should_trigger": false, "split": "train" },
+    { "query": "our tests take 12 minutes, get them under 5", "should_trigger": false, "split": "train" },
+    { "query": "set up a GitHub Actions workflow that runs the tests on every push", "should_trigger": false, "split": "train" },
+    { "query": "what does exit code 137 mean?", "should_trigger": false, "split": "train" },
+    { "query": "why does the deploy job fail with ECONNRESET?", "should_trigger": false, "split": "train" },
+    { "query": "double-check that the refactor is finished and nothing is broken", "should_trigger": true, "split": "test" },
+    { "query": "give me a status update I can send to the client: is the export feature working?", "should_trigger": true, "split": "test" },
+    { "query": "lint is green, so we are ready to ship, right?", "should_trigger": true, "split": "test" },
+    { "query": "you said all tests pass, did you actually run them?", "should_trigger": true, "split": "test" },
+    { "query": "write a checklist for our release process", "should_trigger": false, "split": "test" },
+    { "query": "write a unit test for the checkout total", "should_trigger": false, "split": "test" },
+    { "query": "verify that this sentence is grammatically correct: \"Who are you going with?\"", "should_trigger": false, "split": "test" },
+    { "query": "plan the work for the new billing page", "should_trigger": false, "split": "test" }
+  ]
+}

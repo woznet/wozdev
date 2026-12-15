@@ -1,0 +1,25 @@
+{
+  "skill_name": "write-tests-first",
+  "queries": [
+    { "query": "add a function to utils.ts that groups orders by month, we use vitest", "should_trigger": true, "split": "train" },
+    { "query": "there's a bug in our Python invoice module: credit notes are added instead of subtracted. fix it please", "should_trigger": true, "split": "train" },
+    { "query": "implement rate limiting in src/middleware/limit.js, 100 requests a minute per API key", "should_trigger": true, "split": "train" },
+    { "query": "make the CSV importer skip blank lines instead of crashing on them", "should_trigger": true, "split": "train" },
+    { "query": "our Invoke-Cleanup module needs a -MaxAge parameter that filters on last write time, Pester tests are in tests/", "should_trigger": true, "split": "train" },
+    { "query": "add unit tests for lib/legacy_tax.rb, nobody has ever tested it", "should_trigger": true, "split": "train" },
+    { "query": "bump the node version in .nvmrc to 24", "should_trigger": false, "split": "train" },
+    { "query": "our checkout test fails about one time in ten and nobody knows why. find out what causes it", "should_trigger": false, "split": "train" },
+    { "query": "make the search endpoint faster, the benchmark in bench/search.js has to get under 50 ms", "should_trigger": false, "split": "train" },
+    { "query": "write a README section that explains how to run the tests", "should_trigger": false, "split": "train" },
+    { "query": "before I merge, can you confirm that everything on this branch really passes?", "should_trigger": false, "split": "train" },
+    { "query": "write a quick throwaway script to rename the photos in this folder by date", "should_trigger": false, "split": "train" },
+    { "query": "the parser should accept trailing commas from now on, change src/parser.go accordingly", "should_trigger": true, "split": "test" },
+    { "query": "can you do this one test-first: a Stack class with push, pop, and peek", "should_trigger": true, "split": "test" },
+    { "query": "users under 18 must not be able to place orders. add that check to OrderService", "should_trigger": true, "split": "test" },
+    { "query": "refactor the discount calculation so it also supports fixed-amount coupons", "should_trigger": true, "split": "test" },
+    { "query": "what is the difference between a mock and a stub?", "should_trigger": false, "split": "test" },
+    { "query": "regenerate the API client from openapi.yaml", "should_trigger": false, "split": "test" },
+    { "query": "turn these notes into a PRD for the new export feature", "should_trigger": false, "split": "test" },
+    { "query": "change the primary color in theme.css to #0055ff", "should_trigger": false, "split": "test" }
+  ]
+}
