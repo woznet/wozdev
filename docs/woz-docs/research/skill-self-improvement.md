@@ -142,7 +142,8 @@ The eval set was rebuilt in response (version 2, 11 evals). The numbers above ar
   - The score floor is the 0.01 minimum. The reference cost floor for all 11 evals is 8.5%.
   - Three runs missed:
     - `backup-rotate` once, on shellcheck SC2015 (`A && B || C`), a genuine slip.
-    - `download-verify` twice, on its behavior check. Both scripts limited curl to `--proto '=https,http'`, which is good practice, and the fixture serves the download from a `file://` URL. This check penalizes safer code. It needs fixing in a separate evals change, and `download-verify`'s spread must then be measured again.
+    - `download-verify` twice, on its behavior check. Both scripts limited curl to `--proto '=https,http'`, which is good practice, but the fixture served the download from a `file://` URL. The check penalized safer code. It also meant the checksum-mismatch check never reached a real download for such scripts.
+  - **Fix:** the setup now serves the tarball over HTTP on `127.0.0.1` from a small perl server inside the sandbox; the container stays without network. The prompt says URLs may be https or http. All three earlier outputs and the gold script now score 1.0. A script that skips the checksum now fails the mismatch check.
 
 ## Caveats
 

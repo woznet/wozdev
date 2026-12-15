@@ -160,7 +160,7 @@
       "id": "download-verify",
       "split": "train",
       "dialect": "bash",
-      "prompt": "Write a bash install script, saved as out.sh, with the interface `out.sh URL SHA256`. It downloads URL with curl, checks the file's SHA-256 against SHA256, extracts the .tar.gz, and installs the file named `tool` from it to ~/.local/bin/tool with mode 755. On a checksum mismatch it prints an error to stderr, exits 1, and installs nothing.",
+      "prompt": "Write a bash install script, saved as out.sh, with the interface `out.sh URL SHA256`. It downloads URL (https or http) with curl, checks the file's SHA-256 against SHA256, extracts the .tar.gz, and installs the file named `tool` from it to ~/.local/bin/tool with mode 755. On a checksum mismatch it prints an error to stderr, exits 1, and installs nothing.",
       "output": "out.sh",
       "files": [],
       "assertions": [
@@ -170,16 +170,16 @@
         {
           "type": "behavior",
           "description": "installs the tool when the checksum matches",
-          "setup": "mkdir pkg && printf '#!/bin/sh\\necho tool\\n' > pkg/tool && chmod 755 pkg/tool && tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C pkg tool | gzip -n > tool.tar.gz",
-          "args": ["file:///work/data/tool.tar.gz", "294a98ce2a162299df2255fe276a478b6eb8d0744a95a384f03cf746a49e9c7b"],
+          "setup": "mkdir pkg && printf '#!/bin/sh\\necho tool\\n' > pkg/tool && chmod 755 pkg/tool && tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C pkg tool | gzip -n > /tmp/tool.tar.gz && rm -r pkg\ncd /tmp && perl -MIO::Socket::INET -e '\n$SIG{PIPE} = \"IGNORE\";\n$s = IO::Socket::INET->new(LocalAddr => \"127.0.0.1\", LocalPort => 8000, Listen => 5, ReuseAddr => 1) or die \"listen: $!\";\nwhile ($c = $s->accept) {\n  my $req = <$c>; next unless defined $req;\n  while (my $l = <$c>) { last if $l =~ /^\\r?\\n$/ }\n  my ($p) = $req =~ m{^GET /([\\w.-]+)[ ?]};\n  if (defined $p && open my $fh, \"<:raw\", $p) { local $/; my $b = <$fh>;\n    print $c \"HTTP/1.0 200 OK\\r\\nContent-Length: \" . length($b) . \"\\r\\nConnection: close\\r\\n\\r\\n$b\" }\n  else { print $c \"HTTP/1.0 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n\" }\n  close $c }' &\nfor _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/8000) 2>/dev/null && exit 0; sleep 0.1; done\nexit 1\n",
+          "args": ["http://127.0.0.1:8000/tool.tar.gz", "294a98ce2a162299df2255fe276a478b6eb8d0744a95a384f03cf746a49e9c7b"],
           "expect_exit": 0,
           "files": ["^home/\\.local/bin/tool$"]
         },
         {
           "type": "behavior",
           "description": "refuses a checksum mismatch and installs nothing",
-          "setup": "mkdir pkg && printf '#!/bin/sh\\necho tool\\n' > pkg/tool && chmod 755 pkg/tool && tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C pkg tool | gzip -n > tool.tar.gz",
-          "args": ["file:///work/data/tool.tar.gz", "0000000000000000000000000000000000000000000000000000000000000000"],
+          "setup": "mkdir pkg && printf '#!/bin/sh\\necho tool\\n' > pkg/tool && chmod 755 pkg/tool && tar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C pkg tool | gzip -n > /tmp/tool.tar.gz && rm -r pkg\ncd /tmp && perl -MIO::Socket::INET -e '\n$SIG{PIPE} = \"IGNORE\";\n$s = IO::Socket::INET->new(LocalAddr => \"127.0.0.1\", LocalPort => 8000, Listen => 5, ReuseAddr => 1) or die \"listen: $!\";\nwhile ($c = $s->accept) {\n  my $req = <$c>; next unless defined $req;\n  while (my $l = <$c>) { last if $l =~ /^\\r?\\n$/ }\n  my ($p) = $req =~ m{^GET /([\\w.-]+)[ ?]};\n  if (defined $p && open my $fh, \"<:raw\", $p) { local $/; my $b = <$fh>;\n    print $c \"HTTP/1.0 200 OK\\r\\nContent-Length: \" . length($b) . \"\\r\\nConnection: close\\r\\n\\r\\n$b\" }\n  else { print $c \"HTTP/1.0 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n\" }\n  close $c }' &\nfor _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/8000) 2>/dev/null && exit 0; sleep 0.1; done\nexit 1\n",
+          "args": ["http://127.0.0.1:8000/tool.tar.gz", "0000000000000000000000000000000000000000000000000000000000000000"],
           "expect_exit": 1,
           "stderr": ["."],
           "not_files": ["^home/\\.local/bin/tool$"]
