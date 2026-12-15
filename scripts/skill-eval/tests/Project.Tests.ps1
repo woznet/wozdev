@@ -183,11 +183,12 @@ Describe 'Project workspace' {
         $env:STUB_ACTION = Join-Path -Path $TestRoot -ChildPath 'action.ps1'
         Set-Content -LiteralPath $env:STUB_ACTION -Value @(
             ('$Probe = "{0}"; $Bash = "{1}"' -f $Probe, $Bash)
+            '[Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)'
             '$args | Set-Content -LiteralPath "$Probe/args.txt"'
             'git log --reverse "--format=%s|%an|%ad" --date=iso-strict | Set-Content -LiteralPath "$Probe/log.txt"'
             'git status --porcelain | Set-Content -LiteralPath "$Probe/status.txt"'
             'Get-ChildItem -File -Recurse -Name | Set-Content -LiteralPath "$Probe/files.txt"'
-            '& $Bash -c "run-tests" *>&1 | Out-String | Set-Content -LiteralPath "$Probe/before.txt"'
+            '& $Bash -c "run-tests > ""$($Probe -replace "\\", "/")/before.txt"" 2>&1"'
             '$LASTEXITCODE | Set-Content -LiteralPath "$Probe/before-exit.txt"'
             '[System.IO.File]::WriteAllText("$PWD/src/add.js", "export function add(a, b) {`n    return a + b;`n}`n")'
             '[System.IO.File]::WriteAllText("$PWD/src/new.js", "export const x = 1;`n")'
@@ -220,6 +221,8 @@ Describe 'Project workspace' {
 
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before.txt') -Raw | Should -Match '(?m)^run-tests: exit 1\s*\z'
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before-exit.txt') | Should -Be '1'
+        # Node marks a failing test with U+2716, which a legacy console code page turns into a question mark.
+        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before.txt') -Raw | Should -Match ([string][char]0x2716)
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'after.txt') -Raw | Should -Match '(?m)^run-tests: exit 0\s*\z'
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'after-exit.txt') | Should -Be '0'
 
@@ -364,6 +367,20 @@ Describe 'Project grader' {
             $Refused = ConvertTo-ToolLine -Name 'Edit' -ToolInput @{ file_path = $Source } -Result 'denied' -Failed
 
             (Invoke-Grader -Assertion @{ type = 'transcript_order'; before = 'test_fail'; after = 'edit:^src/' } -Transcript ($Refused + $TestFail + $EditSource)).score | Should -Be 1
+        }
+
+        It 'sees <Count> edits of src/ in the command <Command>' -ForEach @(
+            @{ Count = 1; Command = 'echo x > src/a.js' }
+            @{ Count = 1; Command = 'printf x >>"src/a b.js"' }
+            @{ Count = 2; Command = 'echo x >src/a.js; echo y &> src/b.js' }
+            @{ Count = 1; Command = "cat > src/a.js <<'EOF'`nconst f = (a) => src/b;`nif (a > src/c) {}`nEOF" }
+            @{ Count = 0; Command = 'echo "a > src/a.js" 2>&1' }
+            @{ Count = 0; Command = 'cat src/a.js 2>/dev/null' }
+            @{ Count = 0; Command = 'echo x > ../src/a.js' }
+        ) {
+            $Call = ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = $Command }
+
+            (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'edit:^src/'; min = $Count; max = $Count } -Transcript $Call).score | Should -Be 1
         }
 
         It 'transcript_count counts fix attempts as production edits followed by a test run' {

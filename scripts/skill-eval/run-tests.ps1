@@ -13,6 +13,8 @@
     It has no param block so that arguments such as --test-name-pattern pass through untouched.
 #>
 $ErrorActionPreference = 'Stop'
+# The default Windows code page has no check marks, so a pass and a failure would both print as "?".
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 # Claude Code cuts long Bash output, which could drop the last line.
 $MaxPrintedCharacters = 20000

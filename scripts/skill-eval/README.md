@@ -55,7 +55,7 @@ Some skills only show their value on a project with several files, a history, an
 docker pull node@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 ```
 
-**Permissions.** The agent may also run `git status`, `log`, `show`, and `diff`. It may not edit `.git` or the `run-tests` folder, because a changed git setting could start a program on the host. Shell commands that change files are denied, so every change goes through the edit tools and appears in the transcript. Your own git settings are not used.
+**Permissions.** The agent may also run `git status`, `log`, `show`, and `diff`. It may not edit `.git` or the `run-tests` folder, because a changed git setting could start a program on the host. `sed`, `tee`, `cp`, `mv`, and `rm` are denied, so changes go through the edit tools and appear in the transcript. Permission rules do not see redirections such as `> src/a.js`, so the grader reads those from the command. Your own git settings are not used.
 
 **Assertions:**
 
@@ -74,7 +74,7 @@ docker pull node@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f369
 **Events** for the transcript checks:
 
 - `test_fail` and `test_pass`: a `run-tests` call, by the exit code it printed. A call that hides the last line, such as `run-tests | head`, is not counted.
-- `edit:<regex>`: a successful edit of a file whose path matches.
+- `edit:<regex>`: a successful edit of a file whose path matches, with an edit tool or a shell redirection. A redirection after `cd` is read as if it ran in the project's root folder.
 - `fix_attempt`: a test run after one or more edits to production files.
 
 ## Usage

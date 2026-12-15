@@ -20,7 +20,8 @@
 
     Events, in transcript order:
     - test_fail, test_pass: a run-tests call, by the exit code it printed.
-    - edit:<regex>: a successful file edit whose path in the project matches.
+    - edit:<regex>: a successful file edit, or a shell redirection to a file, whose path in the project
+      matches.
     - fix_attempt: a test run after one or more edits to files matching the eval's "production" pattern.
 
     An assertion the sandbox could not finish is an error, and the "invalid" field says why: such a grade
@@ -121,6 +122,24 @@ function ConvertTo-ProjectPath {
     }
 }
 
+function Find-RedirectTarget {
+    <# The files a shell command writes to with > or >>, ignoring quoted text and here-document bodies. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowEmptyString()]
+        [string]$Command = ''
+    )
+
+    $Code = [regex]::Replace($Command, '(?ms)(<<-?\s*(["\x27]?)(\w+)\2[^\n]*)\n.*?^\t*\3\s*$', '$1')
+    $Quoted = '\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"'
+    foreach ($Match in [regex]::Matches($Code, ('(?s)(?:&?>>?\|?(?!&)\s*(?<Target>(?:{0}|[^\s;&|<>()\x27"])+))|{0}|\\.' -f $Quoted))) {
+        if ($Match.Groups['Target'].Success) {
+            $Match.Groups['Target'].Value -replace '["\x27]', ''
+        }
+    }
+}
+
 function Read-ProjectTranscript {
     <# The events of a run in order, its last message, and any sandbox error. #>
     [CmdletBinding()]
@@ -185,17 +204,25 @@ function Read-ProjectTranscript {
         if (-not $Result) {
             continue
         }
-        if ($Call.name -in 'Edit', 'Write', 'MultiEdit', 'NotebookEdit') {
-            $File = Get-OptionalValue -InputObject $Call.input -Name 'file_path' -Default (Get-OptionalValue -InputObject $Call.input -Name 'notebook_path')
-            $Relative = if ($File) { ConvertTo-ProjectPath -Path $File -Root $Root }
-            if ($Relative -and -not $Result.Failed) {
+        $Command = if ($Call.name -eq 'Bash') { [string](Get-OptionalValue -InputObject $Call.input -Name 'command') } else { '' }
+        $Files = @(
+            if ($Call.name -in 'Edit', 'Write', 'MultiEdit', 'NotebookEdit') {
+                Get-OptionalValue -InputObject $Call.input -Name 'file_path' -Default (Get-OptionalValue -InputObject $Call.input -Name 'notebook_path')
+            }
+            elseif ($Command) {
+                Find-RedirectTarget -Command $Command
+            }
+        )
+        foreach ($File in ($Files | Where-Object { $_ -and -not $Result.Failed })) {
+            $Relative = ConvertTo-ProjectPath -Path $File -Root $Root
+            if ($Relative) {
                 $Events.Add([pscustomobject]@{ Name = 'edit'; Path = $Relative })
                 if ($Production -and $Relative -match $Production) {
                     $PendingEdit = $true
                 }
             }
         }
-        elseif ($Call.name -eq 'Bash' -and [string](Get-OptionalValue -InputObject $Call.input -Name 'command') -match '\brun-tests\b') {
+        if ($Command -match '\brun-tests\b') {
             if ($Result.Text -match '(?m)^run-tests: sandbox error: (.*)$') {
                 $SandboxError = $Matches[1].Trim()
             }

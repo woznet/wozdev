@@ -215,8 +215,9 @@ $TaskTools = @('Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'Bash(shfmt:*)'
 # A project eval adds its test command and git commands that only read.
 $ProjectTools = @('Bash(run-tests)', 'Bash(run-tests:*)', 'Bash(git status)', 'Bash(git status:*)', 'Bash(git log)', 'Bash(git log:*)', 'Bash(git show)', 'Bash(git show:*)', 'Bash(git diff)', 'Bash(git diff:*)')
 # The first two let those git commands write or read any file (--output, --no-index). The rest change files
-# without the edit tools, which would hide the change from the grader's transcript checks.
-$ProjectDeniedTools = @('Bash(*--ou*)', 'Bash(*--no-i*)', 'PowerShell', 'Bash(* > *)', 'Bash(* >> *)', 'Bash(sed:*)', 'Bash(tee:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'Bash(rm:*)')
+# without the edit tools, which would hide the change from the grader's transcript checks. Rules do not see
+# redirections, so the grader finds those in the command itself.
+$ProjectDeniedTools = @('Bash(*--ou*)', 'Bash(*--no-i*)', 'PowerShell', 'Bash(sed:*)', 'Bash(tee:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'Bash(rm:*)')
 $DefaultMaxTurns = 30
 $DefaultNoiseFloor = 0.05
 $MinimumNoiseFloor = 0.01
