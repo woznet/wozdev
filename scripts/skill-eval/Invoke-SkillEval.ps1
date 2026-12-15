@@ -4,7 +4,8 @@
 
     .DESCRIPTION
     Runs every eval of a skill Runs times in each arm: the candidate (by default the skill in the working
-    tree) and the baseline (no skill, or the skill at a git ref). Each run happens in a fresh temp
+    tree) and the baseline (no skill, the skill at a git ref, or a skill from another plugin). Each run
+    happens in a fresh temp
     directory outside the repository, with only the eval's prompt and input files. The skill is loaded
     through --plugin-dir as a throwaway plugin named skill-eval. --setting-sources project keeps the user's
     installed plugins and settings out of the run. Graders and expected results never enter the run
@@ -61,7 +62,9 @@
     worktree (default), none, or a git ref (branch, tag, or commit) to read the skill from.
 
     .PARAMETER Baseline
-    none (default: no skill), skip (no baseline arm), worktree, or a git ref.
+    none (default: no skill), skip (no baseline arm), worktree, a git ref, or plugin:<path>#<skill> for a
+    skill in another plugin's folder. Only that one skill is loaded, so its references to the plugin's
+    other skills, agents, and hooks do nothing. Reports name the plugin and its version, not the path.
 
     .PARAMETER Id
     Run only these eval IDs (Task mode) or query indexes (Trigger mode). A comma-separated string works too.
@@ -99,7 +102,10 @@
     token use the CLI reports, while the score holds. With cost, the gate passes when the candidate saves more
     than the cost noise floor (a fraction, averaged per eval), its score does not drop by more than the score
     noise floor, no eval regresses, and the skill fires. Raw token totals are reported but not gated on,
-    because cheap cache reads dominate them.
+    because cheap cache reads dominate them. parity: as good as the baseline, and better or cheaper. It
+    passes when the score does not drop by more than the score noise floor, either the score gain or the
+    cost saving beats its own noise floor, no eval regresses, and the skill fires. It never stops early,
+    because perfect scores still carry cost information. cost and parity apply to Task mode only.
 
     .PARAMETER NoiseFloorFile
     The noise-floor file to read and write. Default: the skill's evals/noise-floor.json.
@@ -128,6 +134,10 @@
     pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Baseline main -Gate
     Gates the working-tree skill against main on the held-out evals.
 
+    .EXAMPLE
+    pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Objective parity -Gate -Baseline "plugin:../other-plugin#shell-scripts"
+    Gates the skill against another plugin's skill: at least as good, and better or cheaper.
+
     .OUTPUTS
     System.String. Summary lines ending with "score: <value>" (and "gate: pass|fail" with -Gate).
 #>
@@ -142,7 +152,7 @@ param(
     [ValidateSet('Task', 'Trigger')]
     [string]$Mode = 'Task',
 
-    [ValidateSet('score', 'cost')]
+    [ValidateSet('score', 'cost', 'parity')]
     [string]$Objective = 'score',
 
     [string]$NoiseFloorFile,
@@ -606,6 +616,39 @@ function Resolve-SkillSource {
     Join-Path -Path $Target -ChildPath $SkillRelative
 }
 
+function Resolve-PluginSkill {
+    <# Finds a skill in another plugin from a plugin:<path>#<skill> spec. Returns its folder, name, and label. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Spec
+    )
+
+    if ($Spec -notmatch '^plugin:(?<Path>.+)#(?<Skill>[a-z0-9][a-z0-9-]*)$') {
+        throw ('"{0}" is not a plugin skill; use plugin:<path>#<skill>.' -f $Spec)
+    }
+    $Name = $Matches['Skill']
+    $Root = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Matches['Path'])
+    $ManifestPath = Join-Path -Path $Root -ChildPath '.claude-plugin/plugin.json'
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        throw ('The folder has no .claude-plugin/plugin.json: {0}' -f $Root)
+    }
+    $Source = Join-Path -Path $Root -ChildPath ('skills/{0}' -f $Name)
+    if (-not (Test-Path -LiteralPath (Join-Path -Path $Source -ChildPath 'SKILL.md') -PathType Leaf)) {
+        throw ('The plugin has no skill named "{0}": {1}' -f $Name, $Root)
+    }
+
+    $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $Version = if ($Manifest.PSObject.Properties['version']) { $Manifest.version } else { 'unversioned' }
+    [pscustomobject]@{
+        Source = $Source
+        Name   = $Name
+        # Reports are shared, so they carry the plugin's name and version and never its local path.
+        Label  = '{0}@{1}#{2}' -f $Manifest.name, $Version, $Name
+    }
+}
+
 function New-RunWorkspace {
     <# Creates a temp run folder with work/ (the agent's cwd) and, when a skill is given, a one-skill plugin. #>
     [CmdletBinding()]
@@ -893,11 +936,11 @@ if ($Mode -eq 'Trigger' -and $Baseline -eq 'none') {
     Write-Information -MessageData 'Trigger mode: a no-skill baseline can never fire, so the baseline arm is skipped.'
     $Baseline = 'skip'
 }
-if ($Objective -eq 'cost' -and $Mode -ne 'Task') {
-    throw '-Objective cost applies to Task mode only; trigger runs are one turn and cost almost nothing.'
+if ($Objective -ne 'score' -and $Mode -ne 'Task') {
+    throw ('-Objective {0} applies to Task mode only; trigger runs are one turn and cost almost nothing.' -f $Objective)
 }
 if (($Gate -or $WriteNoiseFloor) -and $Baseline -eq 'skip') {
-    throw '-Gate and -WriteNoiseFloor need a baseline arm; set -Baseline to none, worktree, or a git ref.'
+    throw '-Gate and -WriteNoiseFloor need a baseline arm; set -Baseline to none, worktree, a git ref, or plugin:<path>#<skill>.'
 }
 
 $Items = [System.Collections.Generic.List[pscustomobject]]::new()
@@ -979,9 +1022,24 @@ try {
         $ArmSpecs += [pscustomobject]@{ Name = 'baseline'; Spec = $Baseline }
     }
     foreach ($ArmSpec in $ArmSpecs) {
-        $Source = Resolve-SkillSource -Spec $ArmSpec.Spec -RepoRoot $RepoRoot -SkillRelative $SkillRelative -Scratch $Scratch
+        $SkillName = $Skill
+        $Label = $ArmSpec.Spec
+        if ($ArmSpec.Spec -like 'plugin:*') {
+            $PluginSkill = Resolve-PluginSkill -Spec $ArmSpec.Spec
+            $Source = $PluginSkill.Source
+            $SkillName = $PluginSkill.Name
+            $Label = $PluginSkill.Label
+        }
+        else {
+            $Source = Resolve-SkillSource -Spec $ArmSpec.Spec -RepoRoot $RepoRoot -SkillRelative $SkillRelative -Scratch $Scratch
+        }
         $SkillHash = if ($Source) { Get-ContentHash -Path @($Source) -ExcludeName @('evals') } else { 'none' }
-        $Arms.Add([pscustomobject]@{ Name = $ArmSpec.Name; Spec = $ArmSpec.Spec; Source = $Source; SkillHash = $SkillHash })
+        if ($SkillName -ne $Skill) {
+            # Whether a run counts as fired depends on the name, so it is part of the result's identity. The
+            # skill's own name is left out, which keeps results cached before plugin baselines existed valid.
+            $SkillHash = Get-ContentHash -Text @($SkillHash, $SkillName)
+        }
+        $Arms.Add([pscustomobject]@{ Name = $ArmSpec.Name; Spec = $Label; SkillName = $SkillName; Source = $Source; SkillHash = $SkillHash })
     }
 
     $SameContent = ($Arms.Count -eq 2 -and $Arms[0].SkillHash -eq $Arms[1].SkillHash)
@@ -991,7 +1049,9 @@ try {
     }
     # Perfect scores say nothing about cost or about run-to-run spread, so saturation is off whenever those
     # are being measured.
-    $Saturate = $SaturationRuns -gt 0 -and -not $NoEarlyStop -and $Objective -ne 'cost' -and -not $WriteNoiseFloor
+    $Saturate = $SaturationRuns -gt 0 -and -not $NoEarlyStop -and $Objective -eq 'score' -and -not $WriteNoiseFloor
+    # Parity can pass on score or on cost, so no single gap decides it before the last round.
+    $StopWhenDecided = $Gate -and -not $NoEarlyStop -and $Objective -ne 'parity'
 
     $PlannedRuns = $Items.Count * $Runs * $(if ($SameContent) { 1 } else { $Arms.Count })
     $ArmText = ($Arms | ForEach-Object { '{0}={1}' -f $_.Name, $_.Spec }) -join ', '
@@ -1002,7 +1062,7 @@ try {
     $Limits = @(
         $(if ($Saturate) { 'skip repeats after {0} perfect runs' -f $SaturationRuns } else { 'no saturation skip' })
         $(if ($UseCache) { 'reuse cached results' } else { 'no cache' })
-        $(if ($Gate -and -not $NoEarlyStop) { 'stop when the gate is decided' })
+        $(if ($StopWhenDecided) { 'stop when the gate is decided' })
         $(if ($MaxCostUsd -gt 0) { 'budget ${0}' -f $MaxCostUsd } else { 'no budget limit' })
     ) | Where-Object { $_ }
     Write-Information -MessageData ('Early stop: {0}.' -f ($Limits -join ', '))
@@ -1154,7 +1214,7 @@ try {
                     # An invalid session (no result, a timeout, an API error, a broken sandbox) says nothing about
                     # the skill: it is retried once, and never scored or cached.
                     for ($Attempt = 1; $Attempt -le 2 -and -not $Record; $Attempt++) {
-                        $Workspace = New-RunWorkspace -SkillSource $Arm.Source -SkillName $Skill -InputFile $Item.Files
+                        $Workspace = New-RunWorkspace -SkillSource $Arm.Source -SkillName $Arm.SkillName -InputFile $Item.Files
                         try {
                             $TranscriptPath = Join-Path -Path $ArtifactDir -ChildPath ('transcript{0}.jsonl' -f $(if ($Attempt -gt 1) { '-{0}' -f $Attempt } else { '' }))
                             $RunParams = @{
@@ -1170,7 +1230,7 @@ try {
                                 Timeout        = $TimeoutSeconds
                             }
                             $Run = Invoke-ClaudeRun @RunParams
-                            $Transcript = Read-Transcript -Path $TranscriptPath -SkillName $Skill
+                            $Transcript = Read-Transcript -Path $TranscriptPath -SkillName $Arm.SkillName
                             $NewRuns++
                             $SpentUsd += $Transcript.Cost
                             if ($Transcript.ErrorText -match 'authenticat|log ?in|OAuth|API key') {
@@ -1256,7 +1316,7 @@ try {
             }
         }
 
-        if ($Gate -and -not $NoEarlyStop -and -not $SameContent -and $InvalidRuns.Count -eq 0 -and $Round -ge 2 -and $Round -lt $Runs) {
+        if ($StopWhenDecided -and -not $SameContent -and $InvalidRuns.Count -eq 0 -and $Round -ge 2 -and $Round -lt $Runs) {
             $Floors = Get-GateFloor -Record $Records -Spread $Spread
             $DecisionFloor = if ($Objective -eq 'cost') { $Floors.cost } else { $Floors.score }
             $MinimumFired = if ($Mode -eq 'Task' -and $Candidate -ne 'none') { $MinimumFiredRate } else { 0 }
@@ -1308,10 +1368,13 @@ if ($BaselineSummary) {
     if ($Incomplete) {
         $Reasons.Add(('incomplete: {0} before the result was decided' -f $StopReason))
     }
-    if ($Objective -eq 'cost') {
-        if ($Saving.mean -le $CostFloor) {
-            $Reasons.Add(('cost saving {0:p1} is not above the cost noise floor {1:p1} ({2})' -f $Saving.mean, $CostFloor, $CostSource))
-        }
+    if ($Objective -eq 'cost' -and $Saving.mean -le $CostFloor) {
+        $Reasons.Add(('cost saving {0:p1} is not above the cost noise floor {1:p1} ({2})' -f $Saving.mean, $CostFloor, $CostSource))
+    }
+    if ($Objective -eq 'parity' -and $Delta -le $NoiseFloor -and $Saving.mean -le $CostFloor) {
+        $Reasons.Add(('neither better nor cheaper: gain {0} is not above the noise floor {1} ({2}), and cost saving {3:p1} is not above the cost noise floor {4:p1} ({5})' -f $Delta, $NoiseFloor, $NoiseSource, $Saving.mean, $CostFloor, $CostSource))
+    }
+    if ($Objective -ne 'score') {
         if ($Delta -lt -$NoiseFloor) {
             $Reasons.Add(('score dropped {0}, more than the noise floor {1} ({2})' -f $Delta, $NoiseFloor, $NoiseSource))
         }
@@ -1349,7 +1412,7 @@ if ($WriteNoiseFloor) {
         throw ('Not writing a noise floor from an incomplete run ({0}).' -f $StopReason)
     }
     if (-not $SameContent) {
-        Write-Warning -Message ('-WriteNoiseFloor expects an A/A run, but candidate "{0}" differs from baseline "{1}"; the spreads pool both arms.' -f $Candidate, $Baseline)
+        Write-Warning -Message ('-WriteNoiseFloor expects an A/A run, but candidate "{0}" differs from baseline "{1}"; the spreads pool both arms.' -f $Arms[0].Spec, $Arms[1].Spec)
     }
     # Record each eval's run-to-run spread. A gate then works out the floor for exactly the evals and run
     # counts it measures, instead of reusing one number measured on a different set.
@@ -1376,7 +1439,7 @@ if ($WriteNoiseFloor) {
         method      = if ($SameContent) { 'within-eval variance' } else { 'pooled arms' }
         runs        = $Runs
         split       = $Split
-        version     = $Candidate
+        version     = $Arms[0].Spec
         model       = $ModelKey
         measured_at = (Get-Date -Format 'yyyy-MM-dd')
         items       = $SpreadOut

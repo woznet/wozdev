@@ -63,6 +63,19 @@ Gate a change to the skill against `main` on the held-out evals:
 pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Baseline main -Gate
 ```
 
+Compare the skill with a similar skill from another plugin, and gate on being as good and either better or cheaper:
+
+```powershell
+pwsh -NoProfile -File scripts/skill-eval/Invoke-SkillEval.ps1 -Skill writing-shell -Split test -Objective parity -Gate -Baseline "plugin:<path>#<skill>"
+```
+
+`<path>` is the other plugin's folder, the one that holds `.claude-plugin/plugin.json`. Keep it outside this repository. Two limits apply to the comparison:
+
+- **Only the named skill loads.** Its references to the plugin's other skills, agents, and hooks do nothing.
+- **Reports name the plugin and its version**, such as `other@1.2.0#shell-scripts`, and never its local path.
+
+To measure the other skill before yours exists, add `-Candidate none`.
+
 ## The Gate
 
 A candidate passes only when all three hold:
@@ -88,12 +101,24 @@ A candidate passes only when all three hold:
 - **Gate:** the saving must beat the cost floor, a fraction worked out like the score floor. The score must not drop by more than the score floor, no eval may regress, and the skill must fire.
 - **Meter floors:** whenever a noise floor applies, the runner also prints `noise-floor:` (score) and `cost-floor:` (dollars per run) for a comparison of two runs like the current one, in the meter's own units.
 
+## Parity Objective
+
+`-Objective parity` gates a skill that replaces another one. It passes when all of these hold:
+
+- the score does not drop by more than the score floor;
+- the score gain beats the score floor, or the cost saving beats the cost floor;
+- no eval drops by more than twice the score floor;
+- the skill fired in at least 80% of its task runs;
+- the benchmark is complete.
+
+Parity runs every repeat. Saturation and the decided-gate stop are off, because perfect scores still carry cost information.
+
 ## Stopping Early
 
 The runner avoids spending on runs that cannot change the answer:
 
 - **Round-major order:** it runs every item once, then every item again, so a stop at any point leaves a balanced sample.
-- **Saturation:** an item that scored 1.0 in its first `-SaturationRuns` runs (default 2) skips its remaining repeats. A perfect score says nothing about cost or spread, so saturation is off for `-Objective cost`, `-WriteNoiseFloor`, and `-NoEarlyStop`.
+- **Saturation:** an item that scored 1.0 in its first `-SaturationRuns` runs (default 2) skips its remaining repeats. A perfect score says nothing about cost or spread, so saturation is off for `-Objective cost` and `parity`, `-WriteNoiseFloor`, and `-NoEarlyStop`.
 - **Result cache:** a run is keyed by the skill content, the eval, the grader and fixtures, the grading environment (tool versions and the sandbox image), the resolved model, and the mode. A repeated or crashed run reuses finished results (`-NoCache` turns this off). Two arms with identical content share one set of runs.
 - **Decided gate:** with `-Gate`, from round 2 on, it stops once the verdict can no longer change. The uncertainty counts both the spread between evals and each eval's repeat-to-repeat spread. A pass is called early only when every final gate condition already holds.
 - **Budget:** `-MaxCostUsd` (default 25) stops the run. A stopped run is marked incomplete and fails the gate.
@@ -104,3 +129,11 @@ The runner avoids spending on runs that cannot change the answer:
 ## Cost
 
 A full task run of `writing-shell` (11 evals × 2 arms × 3 runs) is at most 66 agent sessions, at about $0.31 per run with the skill. The first line printed says the maximum. `runs:` reports new, cached, skipped, and invalid runs and the spend. Machine-read lines use `.` as the decimal point in every locale. Use `-Split`, `-Id` (comma-separated), `-Runs`, and `-DryRun` to scale it down while you iterate.
+
+## Testing the Runner
+
+The tests use a stub in place of the `claude` CLI, so they cost nothing. They need Pester 5 or later:
+
+```powershell
+pwsh -NoProfile -Command "Invoke-Pester scripts/skill-eval/tests -Output Detailed"
+```
