@@ -211,10 +211,14 @@ $InformationPreference = 'Continue'
 
 Import-Module -Name (Join-Path -Path $PSScriptRoot -ChildPath 'Sandbox.psm1')
 
-$TaskTools = @('Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'Bash(shfmt:*)', 'Bash(shellcheck:*)', 'Bash(bash -n:*)', 'Bash(sh -n:*)', 'Bash(dash -n:*)', 'Bash(chmod:*)')
-# A project eval adds its test command and git commands that only read.
-$ProjectTools = @('Bash(run-tests)', 'Bash(run-tests:*)', 'Bash(git status)', 'Bash(git status:*)', 'Bash(git log)', 'Bash(git log:*)', 'Bash(git show)', 'Bash(git show:*)', 'Bash(git diff)', 'Bash(git diff:*)')
-# The first two let those git commands write or read any file (--output, --no-index). The rest change files
+$FileTools = @('Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill')
+$TaskTools = $FileTools + @('Bash(shfmt:*)', 'Bash(shellcheck:*)', 'Bash(bash -n:*)', 'Bash(sh -n:*)', 'Bash(dash -n:*)', 'Bash(chmod:*)')
+# bash -n +n turns syntax-only mode off again, which would run the script on the host.
+$ShellDeniedTools = @('Bash(bash * +*)', 'Bash(sh * +*)', 'Bash(dash * +*)')
+# A project eval allows its test command and git commands that only read, in place of the shell tools.
+$ProjectTools = $FileTools + @('Bash(run-tests)', 'Bash(run-tests:*)', 'Bash(git status)', 'Bash(git status:*)', 'Bash(git log)', 'Bash(git log:*)', 'Bash(git show)', 'Bash(git show:*)', 'Bash(git diff)', 'Bash(git diff:*)')
+# The git wrapper (project-git.sh) refuses the first two itself; the rules stand in case a shell finds the
+# real git first. They let git write or read any file (--output, --no-index). The rest change files
 # without the edit tools, which would hide the change from the grader's transcript checks. Rules do not see
 # redirections, so the grader finds those in the command itself.
 $ProjectDeniedTools = @('Bash(*--ou*)', 'Bash(*--no-i*)', 'PowerShell', 'Bash(sed:*)', 'Bash(tee:*)', 'Bash(cp:*)', 'Bash(mv:*)', 'Bash(rm:*)')
@@ -226,7 +230,8 @@ $DefaultCostFloor = 0.10
 $MinimumCostFloor = 0.02
 $MinimumFiredRate = 0.8
 # Bump when a change to this script would make old cached results incomparable.
-$HarnessVersion = 3
+# 4: runs may no longer use relative paths or bash +n to get around the permission rules.
+$HarnessVersion = 4
 
 function Get-ContentHash {
     <# SHA-256 over the relative paths and bytes of the given files and folders, ignoring ExcludeName folders. #>
@@ -505,6 +510,46 @@ function Resolve-ModelIdentity {
     }
 }
 
+function Get-EvalField {
+    <# An eval's optional field, or Default when it is absent or null. #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$InputObject,
+
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [object]$Default = $null
+    )
+
+    if ($InputObject.PSObject.Properties[$Name] -and $null -ne $InputObject.$Name) {
+        $InputObject.$Name
+    }
+    else {
+        $Default
+    }
+}
+
+function Resolve-EvalInput {
+    <# The full path of an eval input. Inputs outside evals/files/ are refused: the cache key covers only that folder. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EvalsDir,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Path
+    )
+
+    if ($Path -notmatch '^files/.' -or $Path -match '(^|[/\\])\.\.([/\\]|$)') {
+        throw ('The eval input "{0}" must be under files/.' -f $Path)
+    }
+    Join-Path -Path $EvalsDir -ChildPath $Path
+}
+
 function ConvertTo-RulePath {
     <# A path in the form Claude Code's permission rules match: on Windows, D:\x is /d/x. #>
     [CmdletBinding()]
@@ -671,6 +716,39 @@ function Resolve-PluginSkill {
     }
 }
 
+function Remove-GitVariable {
+    <# Drops inherited git settings, which can point git at another repository or start other programs. #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only a dictionary in memory.')]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.Generic.IDictionary[string, string]]$Environment
+    )
+
+    foreach ($Name in @($Environment.Keys | Where-Object { $_ -like 'GIT_*' })) {
+        $null = $Environment.Remove($Name)
+    }
+}
+
+function Assert-ProjectContent {
+    <# Throws when a project holds files that make git or Claude Code start programs on the host. #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        # The project's own history, which the runner made.
+        [string]$ExceptPath = ''
+    )
+
+    $Found = Get-ChildItem -LiteralPath $Path -Recurse -Force | Where-Object {
+        $_.Name -in '.git', '.claude', '.mcp.json' -and $_.FullName -ne $ExceptPath
+    } | Select-Object -First 1
+    if ($Found) {
+        throw ('An eval project may not contain {0}: it could start programs outside the sandbox.' -f $Found.Name)
+    }
+}
+
 function Invoke-ProjectGit {
     <# Runs git for a project workspace with none of the user's configuration. Returns its output. #>
     [CmdletBinding()]
@@ -695,10 +773,7 @@ function Invoke-ProjectGit {
     $StartInfo.RedirectStandardOutput = $true
     $StartInfo.RedirectStandardError = $true
     $StartInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    # Run from a git hook, these would point git at another repository.
-    foreach ($Name in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')) {
-        $null = $StartInfo.Environment.Remove($Name)
-    }
+    Remove-GitVariable -Environment $StartInfo.Environment
     foreach ($Name in $Environment.Keys) {
         $StartInfo.Environment[$Name] = $Environment[$Name]
     }
@@ -728,6 +803,7 @@ function Initialize-ProjectWorkspace {
         [pscustomobject]$Definition
     )
 
+    Assert-ProjectContent -Path $Definition.Project
     Get-ChildItem -LiteralPath $Definition.Project -Force | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $Work -Recurse -Force
     }
@@ -739,6 +815,8 @@ function Initialize-ProjectWorkspace {
     }
     [ordered]@{ work = $Work; command = $Definition.TestCommand } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path -Path $BinDir -ChildPath 'run-tests.json')
+    $RunLog = Join-Path -Path $BinDir -ChildPath 'runs.jsonl'
+    [System.IO.File]::WriteAllText($RunLog, '')
     $Quoted = foreach ($Path in @((Get-Process -Id $PID).Path, (Join-Path -Path $BinDir -ChildPath 'run-tests.ps1'))) {
         "'{0}'" -f (($Path -replace '\\', '/') -replace "'", "'\''")
     }
@@ -746,19 +824,34 @@ function Initialize-ProjectWorkspace {
     # Git Bash would rewrite arguments that look like paths.
     $Script = @('#!/usr/bin/env bash', 'export MSYS_NO_PATHCONV=1', ('exec {0} -NoProfile -File {1} "$@"' -f $Quoted[0], $Quoted[1]))
     [System.IO.File]::WriteAllText($Launcher, ($Script -join "`n") + "`n")
+    $GitWrapper = Join-Path -Path $BinDir -ChildPath 'project-git'
+    Copy-Item -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'project-git.sh') -Destination $GitWrapper
     if (-not $IsWindows) {
-        & chmod +x $Launcher
+        & chmod +x $Launcher $GitWrapper
     }
 
     # The user's git settings could change what the agent sees or start other programs. A bare repository
     # inside the project could carry its own settings, so git must not pick one up.
     $GitConfig = Join-Path -Path $BinDir -ChildPath 'gitconfig'
     [System.IO.File]::WriteAllText($GitConfig, "[user]`n`tname = Eval Author`n`temail = eval@example.invalid`n[core]`n`tautocrlf = false`n[init]`n`tdefaultBranch = main`n[safe]`n`tbareRepository = explicit`n")
+    $GitDir = Join-Path -Path $Root -ChildPath 'base.git'
+    $RealGit = (Get-Command -Name 'git' -CommandType Application | Select-Object -First 1).Source
+    $Values = [ordered]@{ REAL_GIT = $RealGit; PROJECT_GIT_DIR = $GitDir; PROJECT_WORK = $Work; PROJECT_GIT_CONFIG = $GitConfig }
+    $Lines = foreach ($Name in $Values.Keys) {
+        "{0}='{1}'" -f $Name, (($Values[$Name] -replace '\\', '/') -replace "'", "'\''")
+    }
+    [System.IO.File]::WriteAllText((Join-Path -Path $BinDir -ChildPath 'git-env.sh'), ($Lines -join "`n") + "`n")
+    # A function makes git mean the wrapper in the agent's shell only. On PATH it would lose to Git Bash's own
+    # git, and Claude Code itself could pick it up.
+    $BashEnv = Join-Path -Path $BinDir -ChildPath 'bash-env.sh'
+    $Function = "git() {{ '{0}' `"`$@`"; }}`n" -f (($GitWrapper -replace '\\', '/') -replace "'", "'\''")
+    [System.IO.File]::WriteAllText($BashEnv, $Function)
+
     $Environment = @{ GIT_CONFIG_GLOBAL = $GitConfig; GIT_CONFIG_NOSYSTEM = '1' }
 
     $Git = @{ WorkingDirectory = $Work; Environment = $Environment }
     $Date = [datetime]::new(2026, 1, 5, 9, 0, 0)
-    $null = Invoke-ProjectGit @Git -ArgumentList 'init', '--quiet'
+    $null = Invoke-ProjectGit @Git -ArgumentList 'init', '--quiet', '--template='
     $Commits = @([pscustomobject]@{ Patch = ''; Subject = 'Initial commit' })
     foreach ($Patch in $Definition.History) {
         $Subject = [regex]::Match([System.IO.File]::ReadAllText($Patch), '(?m)^Subject: (.+?)\r?$')
@@ -772,7 +865,8 @@ function Initialize-ProjectWorkspace {
             $null = Invoke-ProjectGit @Git -ArgumentList 'apply', '--index', $Commit.Patch
         }
         else {
-            $null = Invoke-ProjectGit @Git -ArgumentList 'add', '--all'
+            # --force: an ignored file is still part of the project, and a later patch can change it.
+            $null = Invoke-ProjectGit @Git -ArgumentList 'add', '--all', '--force'
         }
         $Stamp = '{0}Z' -f $Date.ToString('s')
         $Dated = @{ WorkingDirectory = $Work; Environment = $Environment + @{ GIT_AUTHOR_DATE = $Stamp; GIT_COMMITTER_DATE = $Stamp } }
@@ -780,19 +874,25 @@ function Initialize-ProjectWorkspace {
         $Date = $Date.AddDays(1)
     }
 
-    # The runner reads the agent's changes through this copy, so nothing the agent leaves in .git can act.
-    $GitDir = Join-Path -Path $Root -ChildPath 'base.git'
+    # A patch can add files too.
+    Assert-ProjectContent -Path $Work -ExceptPath (Join-Path -Path $Work -ChildPath '.git')
+
+    # The git wrapper and the runner read through this copy, so nothing the agent leaves in .git can act.
     Copy-Item -LiteralPath (Join-Path -Path $Work -ChildPath '.git') -Destination $GitDir -Recurse -Force
 
     $WorkRule = ConvertTo-RulePath -Path $Work
     [pscustomobject]@{
         GitDir      = $GitDir
         Environment = $Environment
+        BashEnv     = $BashEnv
         BinDir      = $BinDir
+        RunLog      = $RunLog
         # A changed git configuration or launcher could run a command on the host.
         DeniedTool  = @($ProjectDeniedTools) + @(
             ('Edit(/{0}/**/.git)' -f $WorkRule)
             ('Edit(/{0}/**/.git/**)' -f $WorkRule)
+            ('Edit(/{0}/**/.claude/**)' -f $WorkRule)
+            ('Edit(/{0}/**/.mcp.json)' -f $WorkRule)
             ('Edit(/{0}/**)' -f (ConvertTo-RulePath -Path $BinDir))
             ('Edit(/{0}/**)' -f (ConvertTo-RulePath -Path $GitDir))
         )
@@ -810,7 +910,7 @@ function Get-ProjectChange {
 
     $Git = @{ WorkingDirectory = $Workspace.Work; Environment = $Workspace.Project.Environment }
     $Location = @('--git-dir', $Workspace.Project.GitDir, '--work-tree', $Workspace.Work)
-    $null = Invoke-ProjectGit @Git -ArgumentList ($Location + @('add', '--all'))
+    $null = Invoke-ProjectGit @Git -ArgumentList ($Location + @('add', '--all', '--force'))
     Invoke-ProjectGit @Git -ArgumentList ($Location + @('diff', '--cached', '--binary', 'HEAD'))
 }
 
@@ -891,6 +991,9 @@ function Invoke-ClaudeRun {
 
         [hashtable]$Environment = @{},
 
+        # JSON for --settings.
+        [string]$Settings,
+
         [Parameter(Mandatory)]
         [string]$TranscriptPath,
 
@@ -907,6 +1010,8 @@ function Invoke-ClaudeRun {
     # Run from inside Claude Code (as autoresearch does), the child would inherit the marker that makes
     # claude refuse to start a nested session. Remove it from the child's environment only.
     $null = $StartInfo.Environment.Remove('CLAUDECODE')
+    # With GIT_DIR set, the run's git commands would read the caller's repository.
+    Remove-GitVariable -Environment $StartInfo.Environment
     foreach ($Name in $Environment.Keys) {
         $StartInfo.Environment[$Name] = $Environment[$Name]
     }
@@ -941,6 +1046,10 @@ function Invoke-ClaudeRun {
     if ($PluginDir) {
         $ClaudeArgs.Add('--plugin-dir')
         $ClaudeArgs.Add($PluginDir)
+    }
+    if ($Settings) {
+        $ClaudeArgs.Add('--settings')
+        $ClaudeArgs.Add($Settings)
     }
     if ($ModelName) {
         $ClaudeArgs.Add('--model')
@@ -979,12 +1088,13 @@ function Read-Transcript {
         [Parameter(Mandatory)]
         [string]$Path,
 
+        # The skill's folder name and the name its frontmatter declares, which can differ.
         [Parameter(Mandatory)]
-        [string]$SkillName
+        [string[]]$SkillName
     )
 
     $Raw = [System.IO.File]::ReadAllText($Path)
-    $FiredPattern = ('"name"\s*:\s*"Skill"\s*,\s*"input"\s*:\s*\{{[^}}]*"(?:[a-z0-9-]+:)?{0}"' -f [regex]::Escape($SkillName))
+    $FiredPattern = ('"name"\s*:\s*"Skill"\s*,\s*"input"\s*:\s*\{{[^}}]*"(?:[a-z0-9-]+:)?(?:{0})"' -f (($SkillName | ForEach-Object { [regex]::Escape($_) }) -join '|'))
     $Fired = [regex]::IsMatch($Raw, $FiredPattern)
 
     $Result = $null
@@ -1143,11 +1253,18 @@ if ($Mode -eq 'Task') {
             Join-Path -Path $EvalsDir -ChildPath $File
         }
         $Project = $null
-        if ($Eval.PSObject.Properties['project']) {
+        if (Get-EvalField -InputObject $Eval -Name 'project') {
             $Project = [pscustomobject]@{
-                Project     = Join-Path -Path $EvalsDir -ChildPath $Eval.project
-                History     = @(if ($Eval.PSObject.Properties['history']) { $Eval.history | ForEach-Object { Join-Path -Path $EvalsDir -ChildPath $_ } })
+                Project     = Resolve-EvalInput -EvalsDir $EvalsDir -Path $Eval.project
+                History     = @(Get-EvalField -InputObject $Eval -Name 'history' | Where-Object { $_ } | ForEach-Object { Resolve-EvalInput -EvalsDir $EvalsDir -Path $_ })
                 TestCommand = $Eval.test_command
+            }
+            foreach ($Assertion in $Eval.assertions) {
+                foreach ($Name in @('overlay', 'fixture')) {
+                    if ($Assertion.PSObject.Properties[$Name]) {
+                        $null = Resolve-EvalInput -EvalsDir $EvalsDir -Path ([string]$Assertion.$Name)
+                    }
+                }
             }
         }
         $Items.Add([pscustomobject]@{
@@ -1156,8 +1273,8 @@ if ($Mode -eq 'Task') {
                 Files        = @($InputFiles)
                 Eval         = $Eval
                 Project      = $Project
-                Output       = if ($Eval.PSObject.Properties['output']) { $Eval.output } else { '' }
-                MaxTurns     = if ($Eval.PSObject.Properties['max_turns']) { $Eval.max_turns } else { $DefaultMaxTurns }
+                Output       = Get-EvalField -InputObject $Eval -Name 'output' -Default ''
+                MaxTurns     = Get-EvalField -InputObject $Eval -Name 'max_turns' -Default $DefaultMaxTurns
                 ShouldFire   = $null
             })
     }
@@ -1197,7 +1314,7 @@ if (Test-Path -LiteralPath $FilesDir) {
     $HarnessFiles += $FilesDir
 }
 if ($Mode -eq 'Task' -and $SharedGrader) {
-    $HarnessFiles += @($Grader; foreach ($Name in @('Sandbox.psm1', 'run-tests.ps1')) { Join-Path -Path $PSScriptRoot -ChildPath $Name })
+    $HarnessFiles += @($Grader; foreach ($Name in @('Sandbox.psm1', 'run-tests.ps1', 'project-git.sh')) { Join-Path -Path $PSScriptRoot -ChildPath $Name })
 }
 if (-not $DryRun -and @($Items | Where-Object { $_.Project })) {
     # A skipped sandbox check would leave the agent without tests, so nothing is measured without it.
@@ -1248,7 +1365,14 @@ try {
             # skill's own name is left out, which keeps results cached before plugin baselines existed valid.
             $SkillHash = Get-ContentHash -Text @($SkillHash, $SkillName)
         }
-        $Arms.Add([pscustomobject]@{ Name = $ArmSpec.Name; Spec = $Label; SkillName = $SkillName; Source = $Source; SkillHash = $SkillHash })
+        $CalledAs = @($SkillName)
+        if ($Source) {
+            $Declared = [regex]::Match([System.IO.File]::ReadAllText((Join-Path -Path $Source -ChildPath 'SKILL.md')), '\A---\r?\n(?:(?!---).*\n)*?name:\s*["\x27]?([A-Za-z0-9_-]+)')
+            if ($Declared.Success) {
+                $CalledAs += $Declared.Groups[1].Value
+            }
+        }
+        $Arms.Add([pscustomobject]@{ Name = $ArmSpec.Name; Spec = $Label; SkillName = $SkillName; CalledAs = $CalledAs; Source = $Source; SkillHash = $SkillHash })
     }
 
     $SameContent = ($Arms.Count -eq 2 -and $Arms[0].SkillHash -eq $Arms[1].SkillHash)
@@ -1312,7 +1436,7 @@ try {
             ConvertTo-DenyRule -Path $Path
         })
     # Those rules match full paths, so a command could still reach the same files through a relative one.
-    $DeniedTools += @('Bash(*../*)', 'Bash(*..\\*)')
+    $DeniedTools += @('Bash(*../*)', 'Bash(*..\\*)') + $ShellDeniedTools
 
     $NoiseFile = if ($NoiseFloorFile) { $NoiseFloorFile } else { Join-Path -Path $EvalsDir -ChildPath 'noise-floor.json' }
     $NoiseKey = $Mode.ToLowerInvariant()
@@ -1444,13 +1568,15 @@ try {
                                 Timeout        = $TimeoutSeconds
                             }
                             if ($Workspace.Project) {
-                                $RunParams.AllowedTool += $ProjectTools
+                                # The shell tools of other evals could run or change project code on the host.
+                                $RunParams.AllowedTool = $ProjectTools
+                                $RunParams.Settings = '{"disableAllHooks": true}'
                                 $RunParams.DeniedTool += $Workspace.Project.DeniedTool
                                 $RunParams.BinDir = $Workspace.Project.BinDir
-                                $RunParams.Environment = $Workspace.Project.Environment
+                                $RunParams.Environment = $Workspace.Project.Environment + @{ BASH_ENV = $Workspace.Project.BashEnv }
                             }
                             $Run = Invoke-ClaudeRun @RunParams
-                            $Transcript = Read-Transcript -Path $TranscriptPath -SkillName $Arm.SkillName
+                            $Transcript = Read-Transcript -Path $TranscriptPath -SkillName $Arm.CalledAs
                             $NewRuns++
                             $SpentUsd += $Transcript.Cost
                             if ($Transcript.ErrorText -match 'authenticat|log ?in|OAuth|API key') {
@@ -1483,7 +1609,7 @@ try {
                             if (-not $Invalid -and $Mode -eq 'Task') {
                                 $GraderArgs = @('-WorkDir', $Workspace.Work, '-EvalJson', ($Item.Eval | ConvertTo-Json -Depth 10 -Compress))
                                 if ($SharedGrader) {
-                                    $GraderArgs += @('-TranscriptPath', $TranscriptPath, '-EvalsDir', $EvalsDir)
+                                    $GraderArgs += @('-TranscriptPath', $TranscriptPath, '-EvalsDir', $EvalsDir, '-RunLogPath', $Workspace.Project.RunLog)
                                 }
                                 $GradeJson = (& (Get-Process -Id $PID).Path -NoProfile -File $Grader @GraderArgs | Out-String).Trim()
                                 if ($LASTEXITCODE -ne 0) {

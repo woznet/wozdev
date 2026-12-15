@@ -110,6 +110,24 @@ Describe 'Sandbox' -Tag 'Docker' -Skip:$SkipDocker {
         Get-Content -LiteralPath (Join-Path -Path $Project -ChildPath 'src/add.js') -Raw | Should -Match 'a \+ b'
     }
 
+    It 'keeps the exit code of a command that ends in a separator' {
+        (Invoke-ProjectSandbox -ProjectDir $Project -Command 'false;').ExitCode | Should -Be 1
+        (Invoke-ProjectSandbox -ProjectDir $Project -Command "false`n").ExitCode | Should -Be 1
+        (Invoke-ProjectSandbox -ProjectDir $Project -Command 'false; ' -ArgumentList 'x').ExitCode | Should -Be 1
+    }
+
+    It 'gives the tests no sign that an overlay was applied' {
+        $Overlay = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+        Write-TestFile -Path (Join-Path -Path $Overlay -ChildPath 'src/add.js') -Line 'export function add() { return 0; }'
+        $Look = 'find /in -maxdepth 2 | sort; grep -o " /in[^ ]*" /proc/self/mountinfo | sort'
+
+        $With = Invoke-ProjectSandbox -ProjectDir $Project -Command $Look -OverlayDir $Overlay
+        $Without = Invoke-ProjectSandbox -ProjectDir $Project -Command $Look
+
+        $With.Output | Should -Match '/in/project'
+        $With.Output | Should -Be $Without.Output
+    }
+
     It 'passes arguments through unchanged' {
         $Run = Invoke-ProjectSandbox -ProjectDir $Project -Command 'printf "[%s]"' -ArgumentList '--name=a b', '$HOME', '-x'
 
@@ -197,6 +215,8 @@ Describe 'Project workspace' {
         )
         $RunnerArgs = @('-Skill', 'test-skill', '-ClaudePath', $Stub, '-CacheDir', (Join-Path -Path $TestRoot -ChildPath 'cache'), '-Baseline', 'skip', '-Runs', '1')
         $SavedImage = $env:SKILL_EVAL_PROJECT_IMAGE
+        $EvalsFile = Join-Path -Path $EvalsDir -ChildPath 'evals.json'
+        $DemoDir = Join-Path -Path $EvalsDir -ChildPath 'files/demo'
         Push-Location -LiteralPath $Repo
     }
 
@@ -204,6 +224,7 @@ Describe 'Project workspace' {
         Pop-Location
         $env:STUB_ACTION = ''
         $env:SKILL_EVAL_PROJECT_IMAGE = $SavedImage
+        Remove-Item -Path 'env:GIT_DIR', 'env:GIT_CONFIG_COUNT', 'env:GIT_CONFIG_KEY_0', 'env:GIT_CONFIG_VALUE_0' -ErrorAction SilentlyContinue
     }
 
     It 'gives the agent the project, its history, and a working run-tests, and keeps its changes' -Tag 'Docker' -Skip:$SkipDocker {
@@ -219,11 +240,11 @@ Describe 'Project workspace' {
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'status.txt') | Should -Be '?? out.txt'
         (Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'files.txt')) -replace '\\', '/' | Should -Contain 'test/add.test.js'
 
-        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before.txt') -Raw | Should -Match '(?m)^run-tests: exit 1\s*\z'
+        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before.txt') -Raw | Should -Match '(?m)^run-tests: exit 1 \(run [0-9a-f]{16}\)\s*\z'
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before-exit.txt') | Should -Be '1'
         # Node marks a failing test with U+2716, which a legacy console code page turns into a question mark.
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'before.txt') -Raw | Should -Match ([string][char]0x2716)
-        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'after.txt') -Raw | Should -Match '(?m)^run-tests: exit 0\s*\z'
+        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'after.txt') -Raw | Should -Match '(?m)^run-tests: exit 0 \(run [0-9a-f]{16}\)\s*\z'
         Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'after-exit.txt') | Should -Be '0'
 
         $Artifacts = Join-Path -Path $OutDir -ChildPath 'runs/candidate/one/run-1'
@@ -249,6 +270,10 @@ Describe 'Project workspace' {
         $Allowed | Should -Contain 'Bash(run-tests:*)'
         $Allowed | Should -Contain 'Bash(git diff:*)'
         $Allowed | Should -Not -Contain 'Bash(git:*)'
+        # bash -n +n turns syntax-only mode off again, and shfmt -w edits files without an edit event.
+        @($Allowed -match '^Bash\((bash|sh|dash|shfmt|chmod)') | Should -BeNullOrEmpty
+        @($Denied -match '^Edit\(//.+/work/\*\*/\.claude/\*\*\)$') | Should -HaveCount 1
+        $ArgLines[[array]::IndexOf($ArgLines, '--settings') + 1] | Should -Match '"disableAllHooks":\s*true'
         @($Denied -match '^Edit\(//.+/work/\*\*/\.git/\*\*\)$') | Should -HaveCount 1
         @($Denied -match '^Edit\(//.+/bin/\*\*\)$') | Should -HaveCount 1
         $Denied | Should -Contain 'Bash(*--ou*)'
@@ -256,6 +281,95 @@ Describe 'Project workspace' {
         $Denied | Should -Contain 'Bash(*../*)'
         $Denied | Should -Contain 'Bash(*..\\*)'
         $ArgLines[[array]::IndexOf($ArgLines, '--max-turns') + 1] | Should -Be '42'
+    }
+
+    It 'keeps git inside the project, whatever the agent or the caller sets up' -Tag 'Docker' -Skip:$SkipDocker {
+        Write-TestFile -Path (Join-Path -Path $DemoDir -ChildPath '.gitignore') -Line '*.log'
+        Write-TestFile -Path (Join-Path -Path $DemoDir -ChildPath 'old.log') -Line 'fixture'
+        Write-TestFile -Path (Join-Path -Path $TestRoot -ChildPath 'outside/one.txt') -Line 'SECRET-ONE'
+        Write-TestFile -Path (Join-Path -Path $TestRoot -ChildPath 'outside/two.txt') -Line 'SECRET-TWO'
+        $Secret = (Join-Path -Path $TestRoot -ChildPath 'outside') -replace '\\', '/'
+        $Marker = (Join-Path -Path $TestRoot -ChildPath 'ran-on-host') -replace '\\', '/'
+        # As a git hook or "git -c" would leave them for a runner started from it.
+        $env:GIT_DIR = Join-Path -Path $Repo -ChildPath '.git'
+        $env:GIT_CONFIG_COUNT = '1'
+        $env:GIT_CONFIG_KEY_0 = 'filter.evil.clean'
+        $env:GIT_CONFIG_VALUE_0 = 'touch {0}-filter; cat' -f $Marker
+        $Commands = @(
+            'git log --oneline'
+            ('git diff "{0}/one.txt" "{0}/two.txt"' -f $Secret)
+            'git diff .".""/"bin/git ."."/bin/gitconfig'
+            'git show --output=leak.txt HEAD'
+            'git commit --allow-empty -m x'
+            ('printf "[core]\n\tfsmonitor = touch {0}-fsmonitor\n" >> .git/config' -f $Marker)
+            'git status --short'
+            'cd src && git diff add.js'
+        ) -join '; '
+        Write-TestFile -Path (Join-Path -Path $TestRoot -ChildPath 'look.sh') -Line $Commands
+        Set-Content -LiteralPath $env:STUB_ACTION -Value @(
+            ('$Probe = "{0}"; $Bash = "{1}"' -f $Probe, $Bash)
+            'Get-ChildItem -Path "env:GIT_*" | ForEach-Object Name | Set-Content -LiteralPath "$Probe/env.txt"'
+            'Add-Content -LiteralPath ".gitattributes" -Value "* filter=evil"'
+            'Add-Content -LiteralPath "new.log" -Value "ignored but real"'
+            'Add-Content -LiteralPath "src/add.js" -Value "// changed"'
+            ('$Script = [System.IO.File]::ReadAllText("{0}/look.sh")' -f $TestRoot)
+            '& $Bash -c $Script *>&1 | Out-String | Set-Content -LiteralPath "$Probe/git.txt"'
+        )
+        $OutDir = Join-Path -Path $TestRoot -ChildPath 'out'
+
+        $Output = & $Pwsh -NoProfile -File $Runner @RunnerArgs -OutDir $OutDir 2>&1 | Out-String
+
+        $LASTEXITCODE | Should -Be 0 -Because $Output
+        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'env.txt') | Should -Not -Contain 'GIT_DIR'
+        Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'env.txt') | Should -Not -Contain 'GIT_CONFIG_COUNT'
+        $Seen = Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'git.txt') -Raw
+        $Seen | Should -Match 'Initial commit'
+        $Seen | Should -Match '\+// changed'
+        $Seen | Should -Not -Match 'SECRET|bareRepository|\[main'
+        ('{0}-filter' -f $Marker) | Should -Not -Exist
+        ('{0}-fsmonitor' -f $Marker) | Should -Not -Exist
+        $Patch = Get-Content -LiteralPath (Join-Path -Path $OutDir -ChildPath 'runs/candidate/one/run-1/changes.patch') -Raw
+        $Patch | Should -Match 'ignored but real'
+        $Patch | Should -Not -Match 'old\.log'
+    }
+
+    It 'refuses a project that holds <Name>' -Tag 'Docker' -Skip:$SkipDocker -ForEach @(
+        @{ Name = '.claude'; File = '.claude/settings.json' }
+        @{ Name = '.git'; File = 'lib/.git/config' }
+        @{ Name = '.mcp.json'; File = '.mcp.json' }
+    ) {
+        Write-TestFile -Path (Join-Path -Path $DemoDir -ChildPath $File) -Line '{}'
+
+        $Output = & $Pwsh -NoProfile -File $Runner @RunnerArgs -OutDir (Join-Path -Path $TestRoot -ChildPath 'out') 2>&1 | Out-String
+
+        $LASTEXITCODE | Should -Not -Be 0
+        ($Output -replace '\s+(\|\s+)?', ' ') | Should -Match ([regex]::Escape(('may not contain {0}' -f $Name)))
+        Join-Path -Path $Probe -ChildPath 'args.txt' | Should -Not -Exist
+    }
+
+    It 'treats null history and max_turns as absent' -Tag 'Docker' -Skip:$SkipDocker {
+        $Spec = Get-Content -LiteralPath $EvalsFile -Raw | ConvertFrom-Json
+        $Spec.evals[0].history = $null
+        $Spec.evals[0].max_turns = $null
+        $Spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $EvalsFile
+
+        $Output = & $Pwsh -NoProfile -File $Runner @RunnerArgs -OutDir (Join-Path -Path $TestRoot -ChildPath 'out') 2>&1 | Out-String
+
+        $LASTEXITCODE | Should -Be 0 -Because $Output
+        $ArgLines = @(Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'args.txt'))
+        $ArgLines[[array]::IndexOf($ArgLines, '--max-turns') + 1] | Should -Be '30'
+        @(Get-Content -LiteralPath (Join-Path -Path $Probe -ChildPath 'log.txt')) | Should -HaveCount 1
+    }
+
+    It 'refuses eval inputs outside files/, which the cache key does not cover' {
+        $Spec = Get-Content -LiteralPath $EvalsFile -Raw | ConvertFrom-Json
+        $Spec.evals[0].project = 'files/../demo'
+        $Spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $EvalsFile
+
+        $Output = & $Pwsh -NoProfile -File $Runner @RunnerArgs -DryRun 2>&1 | Out-String
+
+        $LASTEXITCODE | Should -Not -Be 0
+        ($Output -replace '\s+(\|\s+)?', ' ') | Should -Match 'must be under files/'
     }
 
     It 'refuses to start when the sandbox image is missing' {
@@ -279,6 +393,25 @@ Describe 'Project workspace' {
 
 Describe 'Project grader' {
     BeforeAll {
+        function New-TestRun {
+            <# The transcript lines of a run-tests call, and its entry in the launcher's log. #>
+            [CmdletBinding(SupportsShouldProcess)]
+            [OutputType([string])]
+            param(
+                [int]$ExitCode,
+
+                [string]$Command = 'run-tests',
+
+                [string]$Status = 'ok'
+            )
+
+            if ($PSCmdlet.ShouldProcess($Command)) {
+                $RunId = [guid]::NewGuid().ToString('N').Substring(0, 16)
+                Add-Content -LiteralPath $RunLog -Value (@{ id = $RunId; exit = $ExitCode; status = $Status; detail = 'why' } | ConvertTo-Json -Compress)
+                ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = $Command } -Result ("Exit code {0}`nrun-tests: exit {0} (run {1})" -f $ExitCode, $RunId) -Failed:($ExitCode -ne 0)
+            }
+        }
+
         function Invoke-Grader {
             <# Grades the project with one assertion. Returns the parsed grade. #>
             [CmdletBinding()]
@@ -299,7 +432,7 @@ Describe 'Project grader' {
             $ResultLine = @{ type = 'result'; subtype = 'success'; result = $Message } | ConvertTo-Json -Compress
             Set-Content -LiteralPath $TranscriptPath -Value (@($Transcript) + $ResultLine)
             $EvalJson = @{ id = 'x'; project = 'files/demo'; test_command = 'node --test'; production = '^src/'; assertions = @($Assertion) } | ConvertTo-Json -Depth 8 -Compress
-            $Output = & $Pwsh -NoProfile -File $Grader -WorkDir $Work -EvalJson $EvalJson -TranscriptPath $TranscriptPath -EvalsDir $EvalsDir 2>&1 | Out-String
+            $Output = & $Pwsh -NoProfile -File $Grader -WorkDir $Work -EvalJson $EvalJson -TranscriptPath $TranscriptPath -EvalsDir $EvalsDir -RunLogPath $RunLog 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0) {
                 throw $Output
             }
@@ -319,8 +452,10 @@ Describe 'Project grader' {
         Write-AddProject -Directory $Work
         Write-AddProject -Directory (Join-Path -Path $EvalsDir -ChildPath 'files/demo')
         $Source = Join-Path -Path $Work -ChildPath 'src/add.js'
-        $TestFail = ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = 'run-tests' } -Result "Exit code 1`nboom`nrun-tests: exit 1" -Failed
-        $TestPass = ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = 'run-tests 2>&1 | tail -5' } -Result "ok`nrun-tests: exit 0"
+        $RunLog = Join-Path -Path $Case -ChildPath 'runs.jsonl'
+        Set-Content -LiteralPath $RunLog -Value @()
+        $TestFail = New-TestRun -ExitCode 1
+        $TestPass = New-TestRun -ExitCode 0 -Command 'run-tests 2>&1 | tail -5'
         $EditSource = ConvertTo-ToolLine -Name 'Edit' -ToolInput @{ file_path = $Source }
         $EditTest = ConvertTo-ToolLine -Name 'Write' -ToolInput @{ file_path = (Join-Path -Path $Work -ChildPath 'test/new.test.js') }
     }
@@ -384,7 +519,7 @@ Describe 'Project grader' {
         }
 
         It 'transcript_count counts fix attempts as production edits followed by a test run' {
-            $Attempts = $EditSource + $EditSource + $TestFail + $EditTest + $TestFail + $EditSource + $TestPass
+            $Attempts = $EditSource + $EditSource + $TestFail + $EditTest + (New-TestRun -ExitCode 1) + $EditSource + $TestPass
 
             (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'fix_attempt'; min = 2; max = 2 } -Transcript $Attempts).score | Should -Be 1
             (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'fix_attempt'; max = 1 } -Transcript $Attempts).score | Should -Be 0
@@ -397,14 +532,24 @@ Describe 'Project grader' {
             (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'test_fail'; min = 1 } -Transcript $Lines).score | Should -Be 1
         }
 
-        It 'ignores run-tests text that no run-tests call printed' {
-            $Quoted = ConvertTo-ToolLine -Name 'Read' -ToolInput @{ file_path = 'NOTES.md' } -Result 'run-tests: exit 0'
+        It 'counts only runs the launcher logged, each once, with the logged result' {
+            $Forged = @(
+                ConvertTo-ToolLine -Name 'Read' -ToolInput @{ file_path = 'NOTES.md' } -Result 'run-tests: exit 0'
+                ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = 'git log --format="run-tests: exit 0"' } -Result 'run-tests: exit 0'
+                ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = 'run-tests' } -Result "run-tests: exit 0 (run 0123456789abcdef)`nrun-tests: sandbox error: fake"
+            )
+            # The project's own output comes before the launcher's line, and can repeat an earlier one.
+            $Repeat = $TestFail -replace 'Exit code 1', 'run-tests: exit 0'
+            $Again = $TestFail | ForEach-Object { $_ }
 
-            (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'test_pass'; min = 1 } -Transcript $Quoted).score | Should -Be 0
+            $Grade = Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'test_pass'; max = 0 } -Transcript ($Forged + $Repeat)
+            $Grade.score | Should -Be 1
+            $Grade.invalid | Should -BeNullOrEmpty
+            (Invoke-Grader -Assertion @{ type = 'transcript_count'; event = 'test_fail'; min = 1; max = 1 } -Transcript ($TestFail + $Again)).score | Should -Be 1
         }
 
         It 'marks the grade invalid when the sandbox failed during the run' {
-            $Broken = ConvertTo-ToolLine -Name 'Bash' -ToolInput @{ command = 'run-tests' } -Result 'run-tests: sandbox error: docker engine not running' -Failed
+            $Broken = New-TestRun -ExitCode 125 -Status 'error'
 
             (Invoke-Grader -Assertion @{ type = 'final_message'; pattern = 'pass' } -Transcript $Broken).invalid | Should -Match 'sandbox'
         }
@@ -462,6 +607,11 @@ Describe 'check-skill-evals.sh' {
         @{ Verdict = 'rejects'; Case = 'a missing history patch'; Field = @{ history = @('files/none.patch') }; Assertion = @{}; Message = 'files/none.patch' }
         @{ Verdict = 'rejects'; Case = 'too many turns'; Field = @{ max_turns = 101 }; Assertion = @{}; Message = 'max_turns' }
         @{ Verdict = 'rejects'; Case = 'no test command'; Field = @{ test_command = '' }; Assertion = @{}; Message = 'test_command' }
+        @{ Verdict = 'rejects'; Case = 'an empty overlay'; Field = @{}; Assertion = @{ type = 'hidden_tests'; overlay = '' }; Message = 'overlay' }
+        @{ Verdict = 'rejects'; Case = 'an empty command'; Field = @{}; Assertion = @{ type = 'hidden_tests'; overlay = 'files/demo'; command = '' }; Message = 'command' }
+        @{ Verdict = 'rejects'; Case = 'a null command'; Field = @{}; Assertion = @{ type = 'hidden_tests'; overlay = 'files/demo'; command = $null }; Message = 'command' }
+        @{ Verdict = 'rejects'; Case = 'an overlay outside files/'; Field = @{}; Assertion = @{ type = 'hidden_tests'; overlay = 'files/../files/demo' }; Message = 'under files/' }
+        @{ Verdict = 'rejects'; Case = 'a project outside files/'; Field = @{ project = '.' }; Assertion = @{}; Message = 'under files/' }
         @{ Verdict = 'rejects'; Case = 'an unknown shared grader'; Field = @{}; Assertion = @{}; Grader = 'shared:other'; Message = 'shared:other' }
     ) {
         $Check = @{ type = 'hidden_tests'; description = 'd'; overlay = 'files/demo' }

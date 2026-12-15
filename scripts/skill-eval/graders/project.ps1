@@ -19,7 +19,8 @@
     hidden_tests and tests_catch run the eval's test_command, or their own "command".
 
     Events, in transcript order:
-    - test_fail, test_pass: a run-tests call, by the exit code it printed.
+    - test_fail, test_pass: a run-tests call, by its exit code. The line it printed must carry the id of a
+      run in the launcher's log, so text that only looks like a result does not count.
     - edit:<regex>: a successful file edit, or a shell redirection to a file, whose path in the project
       matches.
     - fix_attempt: a test run after one or more edits to files matching the eval's "production" pattern.
@@ -39,6 +40,9 @@
     .PARAMETER TranscriptPath
     The run's stream-json transcript.
 
+    .PARAMETER RunLogPath
+    The log run-tests kept, one JSON line per run. The agent cannot write to it.
+
     .PARAMETER EvalsDir
     The skill's evals folder, which overlay and fixture paths start from.
 
@@ -46,7 +50,7 @@
     Print the grading environment (the sandbox image) as JSON instead of grading. Exits 1 without one.
 
     .EXAMPLE
-    pwsh -NoProfile -File project.ps1 -WorkDir ./work -EvalJson $Json -TranscriptPath ./transcript.jsonl -EvalsDir ./evals
+    pwsh -NoProfile -File project.ps1 -WorkDir ./work -EvalJson $Json -TranscriptPath ./transcript.jsonl -EvalsDir ./evals -RunLogPath ./runs.jsonl
 
     .OUTPUTS
     System.String. One line of JSON: id, passed, failed, skipped, score, invalid, and per-assertion results.
@@ -71,6 +75,10 @@ param(
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
     [string]$EvalsDir,
 
+    [Parameter(Mandatory, ParameterSetName = 'Grade')]
+    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
+    [string]$RunLogPath,
+
     [Parameter(Mandatory, ParameterSetName = 'Fingerprint')]
     [switch]$Fingerprint
 )
@@ -80,7 +88,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module -Name (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'Sandbox.psm1')
 
 function Get-OptionalValue {
-    <# Returns a property of a JSON object, or Default when it is absent. #>
+    <# Returns a property of a JSON object, or Default when it is absent or null. #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -92,7 +100,7 @@ function Get-OptionalValue {
         [object]$Default = $null
     )
 
-    if ($InputObject.PSObject.Properties[$Name]) {
+    if ($InputObject.PSObject.Properties[$Name] -and $null -ne $InputObject.$Name) {
         $InputObject.$Name
     }
     else {
@@ -141,7 +149,7 @@ function Find-RedirectTarget {
 }
 
 function Read-ProjectTranscript {
-    <# The events of a run in order, its last message, and any sandbox error. #>
+    <# The events of a run in order, and its last message. #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -150,6 +158,10 @@ function Read-ProjectTranscript {
 
         [Parameter(Mandatory)]
         [string]$Root,
+
+        # The launcher's log: exit codes by run id.
+        [Parameter(Mandatory)]
+        [hashtable]$LoggedRun,
 
         # Matches the production files whose edits count towards a fix attempt.
         [string]$Production
@@ -197,7 +209,7 @@ function Read-ProjectTranscript {
     }
 
     $Events = [System.Collections.Generic.List[pscustomobject]]::new()
-    $SandboxError = ''
+    $Counted = @{}
     $PendingEdit = $false
     foreach ($Call in $Calls) {
         $Result = $Results[$Call.id]
@@ -222,12 +234,14 @@ function Read-ProjectTranscript {
                 }
             }
         }
-        if ($Command -match '\brun-tests\b') {
-            if ($Result.Text -match '(?m)^run-tests: sandbox error: (.*)$') {
-                $SandboxError = $Matches[1].Trim()
-            }
-            foreach ($Match in [regex]::Matches($Result.Text, '(?m)^run-tests: exit (\d+)\s*$')) {
-                $Name = if ($Match.Groups[1].Value -eq '0') { 'test_pass' } else { 'test_fail' }
+        if ($Command) {
+            foreach ($Match in [regex]::Matches($Result.Text, '(?m)^run-tests: exit \d+ \(run ([0-9a-f]{16})\)\s*$')) {
+                $RunId = $Match.Groups[1].Value
+                if (-not $LoggedRun.ContainsKey($RunId) -or $Counted.ContainsKey($RunId)) {
+                    continue
+                }
+                $Counted[$RunId] = $true
+                $Name = if ($LoggedRun[$RunId] -eq 0) { 'test_pass' } else { 'test_fail' }
                 $Events.Add([pscustomobject]@{ Name = $Name; Path = '' })
                 if ($PendingEdit) {
                     $Events.Add([pscustomobject]@{ Name = 'fix_attempt'; Path = '' })
@@ -238,9 +252,8 @@ function Read-ProjectTranscript {
     }
 
     [pscustomobject]@{
-        Events       = $Events.ToArray()
-        Message      = $Message
-        SandboxError = $SandboxError
+        Events  = $Events.ToArray()
+        Message = $Message
     }
 }
 
@@ -284,7 +297,12 @@ if ($Fingerprint) {
 
 $Eval = $EvalJson | ConvertFrom-Json
 $WorkDir = Convert-Path -LiteralPath $WorkDir
-$Transcript = Read-ProjectTranscript -Path $TranscriptPath -Root $WorkDir -Production (Get-OptionalValue -InputObject $Eval -Name 'production' -Default '')
+$RunLog = @(Get-Content -LiteralPath $RunLogPath | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+$LoggedRun = @{}
+foreach ($Entry in $RunLog) {
+    $LoggedRun[$Entry.id] = [int]$Entry.exit
+}
+$Transcript = Read-ProjectTranscript -Path $TranscriptPath -Root $WorkDir -LoggedRun $LoggedRun -Production (Get-OptionalValue -InputObject $Eval -Name 'production' -Default '')
 
 $Results = foreach ($Assertion in $Eval.assertions) {
     $Status = 'fail'
@@ -371,7 +389,7 @@ $Results = foreach ($Assertion in $Eval.assertions) {
 $Passed = @($Results | Where-Object { $_.status -eq 'pass' }).Count
 $Failed = @($Results | Where-Object { $_.status -eq 'fail' }).Count
 $Problems = @(
-    if ($Transcript.SandboxError) { 'run-tests: sandbox error: {0}' -f $Transcript.SandboxError }
+    $RunLog | Where-Object { $_.status -eq 'error' } | ForEach-Object { 'run-tests: sandbox error: {0}' -f $_.detail }
     $Results | Where-Object { $_.status -eq 'error' } | ForEach-Object { '{0}: {1}' -f $_.description, $_.detail }
 )
 

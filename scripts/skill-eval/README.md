@@ -47,15 +47,15 @@ Some skills only show their value on a project with several files, a history, an
 | `production` | A regex for production files, such as `^src/`. Needed only for `fix_attempt` |
 | `max_turns` | Optional, 1 to 100, default 30. Works in every eval |
 
-`output` is optional in a project eval. The agent's changes are saved as `changes.patch` in the run's artifacts and in the cache.
+`project`, `history`, `overlay`, and `fixture` paths must be under `files/`, the folder the cache key covers. `output` is optional in a project eval. The agent's changes, including files git ignores, are saved as `changes.patch` in the run's artifacts and in the cache.
 
-**The sandbox.** The agent runs the suite with `run-tests`, which copies the project into a Docker container and prints `run-tests: exit <code>` last. Project code never runs on the host. The container limits are the ones behavior checks use, with 60 seconds for the command. The image is Node 26 pinned by digest; `SKILL_EVAL_PROJECT_IMAGE` overrides it. Without Docker or the image, the runner stops before spending anything. Download the default image once:
+**The sandbox.** The agent runs the suite with `run-tests`, which copies the project into a Docker container and prints `run-tests: exit <code> (run <id>)` last. Project code never runs on the host. The container limits are the ones behavior checks use, with 60 seconds for the command. The image is Node 26 pinned by digest; `SKILL_EVAL_PROJECT_IMAGE` overrides it. Without Docker or the image, the runner stops before spending anything. Download the default image once:
 
 ```powershell
 docker pull node@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 ```
 
-**Permissions.** The agent may also run `git status`, `log`, `show`, and `diff`. It may not edit `.git` or the `run-tests` folder, because a changed git setting could start a program on the host. `sed`, `tee`, `cp`, `mv`, and `rm` are denied, so changes go through the edit tools and appear in the transcript. Permission rules do not see redirections such as `> src/a.js`, so the grader reads those from the command. Your own git settings are not used.
+**Permissions.** The only other shell commands allowed are `git status`, `log`, `show`, and `diff`. They go through a wrapper (`project-git.sh`) that refuses paths outside the project and reads a protected copy of the history, so nothing written to `.git` takes effect. The agent may not edit `.git`, `.claude`, or the `run-tests` folder. Hooks are off, and a project that holds `.git`, `.claude`, or `.mcp.json` is refused, because each could start a program on the host. `sed`, `tee`, `cp`, `mv`, and `rm` are denied, so changes go through the edit tools and appear in the transcript. Permission rules do not see redirections such as `> src/a.js`, so the grader reads those from the command. Your own git settings and `GIT_*` variables are not used.
 
 **Assertions:**
 
@@ -73,7 +73,7 @@ docker pull node@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f369
 
 **Events** for the transcript checks:
 
-- `test_fail` and `test_pass`: a `run-tests` call, by the exit code it printed. A call that hides the last line, such as `run-tests | head`, is not counted.
+- `test_fail` and `test_pass`: a `run-tests` call, by its exit code. The run's random id must be in a log the agent cannot write, so printed text that only looks like a result does not count. A call that hides the last line, such as `run-tests | head`, is not counted.
 - `edit:<regex>`: a successful edit of a file whose path matches, with an edit tool or a shell redirection. A redirection after `cd` is read as if it ran in the project's root folder.
 - `fix_attempt`: a test run after one or more edits to production files.
 

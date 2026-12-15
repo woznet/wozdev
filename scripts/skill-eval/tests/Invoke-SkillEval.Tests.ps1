@@ -187,6 +187,14 @@ Describe 'Invoke-SkillEval' {
             @(Get-Content -LiteralPath $env:STUB_LOG | Where-Object { $_ -eq 'other-skill' }).Count | Should -Be 2
         }
 
+        It 'detects a baseline skill whose declared name differs from its folder' {
+            Set-StubSkill -Directory $OtherSkillDir -Name 'declared-name'
+
+            $Result = Invoke-Runner -ArgumentList '-Runs', '1', '-Baseline', $OtherSpec
+
+            ($Result.Benchmark.arms | Where-Object { $_.arm -eq 'baseline' }).fired_rate | Should -Be 1 -Because $Result.Output
+        }
+
         It 'names the plugin and version in the reports, not its local path' {
             $Result = Invoke-Runner -ArgumentList '-Runs', '1', '-Baseline', $OtherSpec
 

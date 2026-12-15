@@ -7,8 +7,9 @@
     test command into a folder on the agent's PATH, outside its working directory. Arguments are added to
     the test command.
 
-    The last line printed is "run-tests: exit <code>", which graders/project.ps1 reads from the transcript.
-    It is "run-tests: sandbox error: <reason>" when the sandbox failed, which makes the grade invalid.
+    The last line printed is "run-tests: exit <code> (run <id>)". The id is random and also goes into
+    runs.jsonl beside this file, where the agent cannot write, so graders/project.ps1 can tell a real run
+    from text that only looks like one. A sandbox failure is logged too and makes the grade invalid.
 
     It has no param block so that arguments such as --test-name-pattern pass through untouched.
 #>
@@ -33,16 +34,16 @@ if ($Text.Length -gt $MaxPrintedCharacters) {
     $Half = $MaxPrintedCharacters / 2
     $Text = '{0}{1}[... output cut ...]{1}{2}' -f $Text.Substring(0, $Half), "`n", $Text.Substring($Text.Length - $Half)
 }
-if ($Run.Status -eq 'error') {
-    ('run-tests: sandbox error: {0}' -f ($Run.Detail -replace '\s+', ' '))
-    exit 125
-}
+$ExitCode = if ($Run.Status -eq 'error') { 125 } elseif ($null -ne $Run.ExitCode) { $Run.ExitCode } else { 1 }
+$RunId = [System.Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(8)).ToLowerInvariant()
+$Entry = [ordered]@{ id = $RunId; exit = $ExitCode; status = $Run.Status; detail = $Run.Detail } | ConvertTo-Json -Compress
+[System.IO.File]::AppendAllText((Join-Path -Path $PSScriptRoot -ChildPath 'runs.jsonl'), $Entry + "`n")
+
 if ($Text) {
     $Text
 }
 if ($Run.Detail) {
     ('run-tests: {0}' -f $Run.Detail)
 }
-$ExitCode = if ($null -ne $Run.ExitCode) { $Run.ExitCode } else { 1 }
-('run-tests: exit {0}' -f $ExitCode)
+('run-tests: exit {0} (run {1})' -f $ExitCode, $RunId)
 exit $ExitCode

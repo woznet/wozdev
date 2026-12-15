@@ -5,7 +5,7 @@
     .DESCRIPTION
     Shared by the run-tests command an agent calls during a project eval and by graders/project.ps1. The
     container has no network, a read-only root, no capabilities, and memory, process, time, and output
-    limits. The project is mounted read-only and copied to a tmpfs, so nothing the project's code does
+    limits. The project is staged in a temp folder, mounted read-only, and copied to a tmpfs, so nothing the project's code does
     reaches the host. The result comes back only through the container's output, framed with a nonce made
     after every process the command started is killed.
 
@@ -178,9 +178,22 @@ function Invoke-ProjectSandbox {
         [int]$TimeoutSeconds = 60
     )
 
-    $HarnessDir = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-box-{0}' -f [guid]::NewGuid().ToString('N'))
-    $null = New-Item -ItemType Directory -Path $HarnessDir
+    $Box = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('skill-eval-box-{0}' -f [guid]::NewGuid().ToString('N'))
+    $HarnessDir = Join-Path -Path $Box -ChildPath 'harness'
+    $StageDir = Join-Path -Path $Box -ChildPath 'project'
+    $null = New-Item -ItemType Directory -Path $HarnessDir, $StageDir
+    if ($ArgumentList) {
+        # Arguments go to the last command. A trailing separator would turn them into a command of their own.
+        $Command = '{0} "$@"' -f ($Command -replace '[\s;]+$', '')
+    }
     try {
+        # The overlay is merged here, so the tests see one project and cannot tell that it was applied.
+        foreach ($Source in @($ProjectDir, $OverlayDir) | Where-Object { $_ }) {
+            Get-ChildItem -LiteralPath $Source -Force | Where-Object { $_.Name -ne '.git' } | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination $StageDir -Recurse -Force
+            }
+        }
+
         # Trusted code. The command and everything it starts are killed before the result is written.
         $Harness = @(
             'exec 2>&1'
@@ -190,17 +203,14 @@ function Invoke-ProjectSandbox {
             'export HOME=/work/home'
             'status=ok'
             'code='
-            'copy() { tar -C "$1" --exclude=./.git -cf - . | tar -C /work/project --no-same-owner -xf -; }'
             'set -o pipefail'
-            'if ! copy /in/project >"$res/output"; then'
+            'if ! tar -C /in/project -cf - . | tar -C /work/project --no-same-owner -xf - >"$res/output"; then'
             '    status=copy-failed'
-            'elif [ -d /in/overlay ] && ! copy /in/overlay >"$res/output"; then'
-            '    status=overlay-failed'
             'else'
             '    cd /work/project'
             '    command=$RUN_COMMAND'
             '    unset RUN_COMMAND'
-            ('    timeout -k 5 {0} bash -c "$command \"\$@\"" run-tests "$@" >"$res/output" 2>&1 </dev/null' -f $TimeoutSeconds)
+            ('    timeout -k 5 {0} bash -c "$command" run-tests "$@" >"$res/output" 2>&1 </dev/null' -f $TimeoutSeconds)
             '    code=$?'
             'fi'
             'kill -9 -1 2>/dev/null'
@@ -224,18 +234,15 @@ function Invoke-ProjectSandbox {
                 '--security-opt', 'no-new-privileges', '--pids-limit', '256', '--memory', '512m', '--memory-swap', '512m'
                 '--cpus', '1', '--tmpfs', '/work:rw,exec,size=64m', '--tmpfs', '/tmp:rw,size=16m'
                 '--mount', ('type=bind,source={0},target=/in/harness,readonly' -f $HarnessDir)
-                '--mount', ('type=bind,source={0},target=/in/project,readonly' -f (Convert-Path -LiteralPath $ProjectDir))
+                '--mount', ('type=bind,source={0},target=/in/project,readonly' -f $StageDir)
             ))
-        if ($OverlayDir) {
-            $DockerArgs.AddRange([string[]]@('--mount', ('type=bind,source={0},target=/in/overlay,readonly' -f (Convert-Path -LiteralPath $OverlayDir))))
-        }
         $DockerArgs.AddRange([string[]]@('-e', ('RUN_COMMAND={0}' -f $Command), '--entrypoint', 'bash', (Get-ProjectImage), '/in/harness/harness.sh'))
         $DockerArgs.AddRange([string[]]@($ArgumentList))
 
         $Run = Invoke-Container -ArgumentList $DockerArgs -ContainerName $ContainerName -DeadlineSeconds ($TimeoutSeconds + 60)
     }
     finally {
-        Remove-Item -LiteralPath $HarnessDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $Box -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     $Result = [pscustomobject]@{ Status = 'ok'; ExitCode = $null; Output = ''; Detail = '' }
