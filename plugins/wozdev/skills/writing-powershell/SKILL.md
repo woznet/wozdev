@@ -5,20 +5,32 @@ description: 'House style, scaffolds, patterns, and a bundled style checker for 
 
 # Writing PowerShell
 
-Author PowerShell that is idiomatic, safe, and consistent with an approved style, then prove it with the bundled checker.
+Author PowerShell that is idiomatic, safe, and consistent with an approved style, sized to what was asked for.
 
-**Core rule:** `[CmdletBinding()]` functions, single-quoted `-f` strings, OTBS braces, `try/catch`, structured object output. Never `Write-Host`, `Out-Null`, backtick continuation, `New-Object`, aliases, doubled single quotes, or raw-string returns.
+**Style, every answer:** single-quoted `-f` strings, OTBS braces, splatting, structured object output. Never `Write-Host`, `Out-Null`, backtick continuation, `New-Object`, aliases, doubled single quotes, or raw-string returns.
+
+**Structure, scripts and functions:** `[CmdletBinding()]`, typed and validated `param`, `try/catch`, then proof with the bundled checker.
+
+## Pick the Output Size First
+
+Decide the size before writing anything, from the first row that fits. A form the user names ("just the command", "as a function", "save it as a .ps1", "make it a module") decides it outright.
+
+| The request… | Size | The answer is |
+|---|---|---|
+| pastes code and asks to revise, adapt, change, or fix it | **Same as the paste** | The pasted code with the requested change made, in the same form and close to the same length: a snippet comes back as a snippet (no `param`, `[CmdletBinding()]`, help, or file added), a function as a function, a script as a script. Logic the user did not ask for stays out; other problems you notice get one line each under the code. |
+| asks for a command, one-liner, or snippet; asks "how do I…" or "what's the cmdlet for…"; or names no script, function, or file | **Snippet** | One fenced `powershell` code block of plain top-level statements, usually 1-10 lines, written in the house style, followed by one or two sentences on what it does or what to change. Values the user would edit (paths, names, thresholds) are literals or a variable set on the first line. Nothing is written to disk. |
+| asks for a script or function with no size word, or says basic, simple, small, or quick | **Basic** | The quick template (`references/function-template-quick.ps1`), shaped to the task: `[CmdletBinding()]` (with `SupportsShouldProcess` if it changes or deletes anything), typed `param`, a `.SYNOPSIS` line, `try/catch` around the call that can fail, and no `begin`/`process`/`end`. Validated with the checker. |
+| says full, complete, production, robust, or hardened; or asks for a module, an exported/reusable tool, or pipeline input | **Full** | The full template (`references/function-template-full.ps1`) and the whole Write New Code workflow: complete help, `ShouldProcess`, `[OutputType()]`, pipeline blocks as needed. Validated with the checker. |
 
 ## Choosing a Template
 
-Two scaffolds cover the common cases. Default to **quick**; promote to **full** only when a real need appears.
+Basic answers use the **quick** template; full answers use the **full** template. Inside a basic answer, these needs still call for a piece of the full template:
 
-| Use **full** when… | Use **quick/helper** when… |
+| Need | Take from the full template |
 |---|---|
-| Takes pipeline input | Small, single-purpose helper |
-| Destructive/stateful action needing `-WhatIf`/`-Confirm` | No destructive side effects |
-| Needs `begin`/`end` for shared setup or teardown | Thin wrapper over one or two calls |
-| Public/exported module command | Internal helper |
+| Takes pipeline input | `ValueFromPipeline` and a `process` block |
+| Destructive/stateful action | `SupportsShouldProcess` and the 3-param `ShouldProcess` call |
+| Shared setup or teardown | `begin`/`end` blocks |
 
 A standalone `.ps1` script follows the same rules at file level: help block, `[CmdletBinding()]` and `param()` at the top, `#Requires` for modules it needs. See `references/patterns.md`.
 
@@ -45,9 +57,11 @@ A standalone `.ps1` script follows the same rules at file level: help block, `[C
 
 ## Workflow: Write New Code
 
-1. **Choose the scaffold:** full/pipeline command → `references/function-template-full.ps1`; simple helper → `references/function-template-quick.ps1`.
+For a **snippet**, including a revised snippet, write the code block in the house style, add the sentences the size table calls for, and send it: that is the whole answer. The steps below are for **basic** and **full** answers, and for revising a pasted function or script.
+
+1. **Choose the scaffold:** full → `references/function-template-full.ps1`; basic → `references/function-template-quick.ps1`.
 2. Rename to an approved Verb-Noun (`Get-Verb`); type-constrain and validate every parameter.
-3. Fill comment-based help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER`, `.EXAMPLE`, `.OUTPUTS`). The quick template ships without help; add at least `.SYNOPSIS` if exported.
+3. Help: a basic answer gets a `.SYNOPSIS` line; a full answer gets complete comment-based help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER`, `.EXAMPLE`, `.OUTPUTS`).
 4. Put per-item logic in `process` (full template); delete unused `begin`/`end`/`finally` blocks and their placeholder comments.
 5. Guard destructive actions with the 3-param `ShouldProcess` overload.
 6. Set `[OutputType()]` to the type the function actually emits.
@@ -68,7 +82,7 @@ A standalone `.ps1` script follows the same rules at file level: help block, `[C
 
 ## Validate with the Bundled Checker
 
-A bare `Invoke-ScriptAnalyzer` misses most of this style: brace placement, indentation, casing, and 5.1 syntax rules are off by default, and no built-in rule knows about `Out-Null`, doubled single quotes, backticks, `New-Object`, interpolation, or camelCase variables. So use the bundled checker. It runs PSScriptAnalyzer with `scripts/PSScriptAnalyzerSettings.psd1` (an `IncludeRules` allow-list) plus the custom rules in `scripts/WozDev-Rules.psm1`, and reports parse errors:
+Basic and full answers, and reviews, are validated before they go back. A bare `Invoke-ScriptAnalyzer` misses most of this style: brace placement, indentation, casing, and 5.1 syntax rules are off by default, and no built-in rule knows about `Out-Null`, doubled single quotes, backticks, `New-Object`, interpolation, or camelCase variables. So use the bundled checker. It runs PSScriptAnalyzer with `scripts/PSScriptAnalyzerSettings.psd1` (an `IncludeRules` allow-list) plus the custom rules in `scripts/WozDev-Rules.psm1`, and reports parse errors:
 
 ```bash
 pwsh -NoProfile -File <skill-dir>/scripts/Test-PowerShellStyle.ps1 -Path ./MyScript.ps1 -EnableExit
