@@ -64,27 +64,48 @@ jobs:
             exit 0
           fi
 
-          bumps=$(bash .github/scripts/check-version-bump.sh --fix "$base")
-          if [ -z "$bumps" ]; then
-            echo 'Every changed plugin already has a bumped version.'
-            exit 0
-          fi
-
-          count=$(wc -l <<<"$bumps")
-          if [ "$count" -eq 1 ]; then
-            read -r plugin from to <<<"$bumps"
-            subject="Bump $plugin version from $from to $to"
-          else
-            subject='Bump plugin versions'
-          fi
-          body=''
-          while read -r plugin from to; do
-            body+="- $plugin: $from -> $to"$'\n'
-            echo "::notice file=plugins/$plugin/.claude-plugin/plugin.json::Bumped $plugin version from $from to $to"
-          done <<<"$bumps"
-
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add plugins/*/.claude-plugin/plugin.json
-          git commit -m "$subject" -m "$body"
-          git push origin "HEAD:refs/heads/$branch"
+
+          # Another commit can reach the branch while this job runs, and the
+          # push is then rejected as non-fast-forward. Fetch the new tip and
+          # recompute against the same base, so changes are never left
+          # unversioned; never force-push.
+          for attempt in 1 2 3; do
+            bumps=$(bash .github/scripts/check-version-bump.sh --fix "$base")
+            if [ -z "$bumps" ]; then
+              echo 'Every changed plugin already has a bumped version.'
+              exit 0
+            fi
+
+            count=$(wc -l <<<"$bumps")
+            if [ "$count" -eq 1 ]; then
+              read -r plugin from to <<<"$bumps"
+              subject="Bump $plugin version from $from to $to"
+            else
+              subject='Bump plugin versions'
+            fi
+            body=''
+            while read -r plugin from to; do
+              body+="- $plugin: $from -> $to"$'\n'
+            done <<<"$bumps"
+
+            git add plugins/*/.claude-plugin/plugin.json
+            git commit -q -m "$subject" -m "$body"
+            if git push origin "HEAD:refs/heads/$branch"; then
+              while read -r plugin from to; do
+                echo "::notice file=plugins/$plugin/.claude-plugin/plugin.json::Bumped $plugin version from $from to $to"
+              done <<<"$bumps"
+              exit 0
+            fi
+
+            echo "::warning::Push to $branch rejected (attempt $attempt); refetching and recomputing the bump."
+            git fetch -q origin "refs/heads/$branch"
+            git checkout -q --detach FETCH_HEAD
+            if [ "$EVENT" = 'pull_request' ]; then
+              git fetch -q origin "+refs/heads/$PR_BASE:refs/remotes/origin/$PR_BASE"
+            fi
+          done
+
+          echo "::error::Could not push a version bump to $branch after 3 attempts."
+          exit 1
