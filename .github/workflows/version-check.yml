@@ -1,32 +1,111 @@
 name: version-check
 
+# When a plugin's components change but its plugin.json version was not
+# strictly increased, bump the version and push the bump as a new commit:
+# to the PR branch for a pull request from this repository, or to main for a
+# push to main. A pull request from a fork cannot be pushed to, so there the
+# job only checks and fails.
+#
+# A commit pushed with the default GITHUB_TOKEN does not start new workflow
+# runs. To have checks run on the bump commit too, add a VERSION_BUMP_TOKEN
+# secret (a fine-grained token with Contents: read and write on this repo);
+# the job pushes with it when it is set.
+
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
+concurrency:
+  group: version-check-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
 jobs:
   version-check:
     runs-on: ubuntu-26.04
+    env:
+      CAN_PUSH: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # A same-repo PR checks out its branch, which a bump can be pushed to;
+          # anything else keeps the default ref.
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+          token: ${{ secrets.VERSION_BUMP_TOKEN || github.token }}
 
-      - name: Require a version bump when a plugin's components change
+      - name: Bump plugin versions whose components changed
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.base_ref }}
           PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_REF: ${{ github.ref_name }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
+          set -euo pipefail
           if [ "$EVENT" = 'pull_request' ]; then
             base="origin/$PR_BASE"
+            branch="$HEAD_REF"
           else
             base="$PUSH_BEFORE"
+            branch="$PUSH_REF"
           fi
           if [ -z "$base" ] || [ "$base" = '0000000000000000000000000000000000000000' ]; then
             echo 'No base commit to compare against; skipping.'
             exit 0
           fi
-          bash .github/scripts/check-version-bump.sh "$base"
+
+          if [ "$CAN_PUSH" != 'true' ]; then
+            bash .github/scripts/check-version-bump.sh "$base"
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # Another commit can reach the branch while this job runs, and the
+          # push is then rejected as non-fast-forward. Fetch the new tip and
+          # recompute against the same base, so changes are never left
+          # unversioned; never force-push.
+          for attempt in 1 2 3; do
+            bumps=$(bash .github/scripts/check-version-bump.sh --fix "$base")
+            if [ -z "$bumps" ]; then
+              echo 'Every changed plugin already has a bumped version.'
+              exit 0
+            fi
+
+            count=$(wc -l <<<"$bumps")
+            if [ "$count" -eq 1 ]; then
+              read -r plugin from to <<<"$bumps"
+              subject="Bump $plugin version from $from to $to"
+            else
+              subject='Bump plugin versions'
+            fi
+            body=''
+            while read -r plugin from to; do
+              body+="- $plugin: $from -> $to"$'\n'
+            done <<<"$bumps"
+
+            git add plugins/*/.claude-plugin/plugin.json
+            git commit -q -m "$subject" -m "$body"
+            if git push origin "HEAD:refs/heads/$branch"; then
+              while read -r plugin from to; do
+                echo "::notice file=plugins/$plugin/.claude-plugin/plugin.json::Bumped $plugin version from $from to $to"
+              done <<<"$bumps"
+              exit 0
+            fi
+
+            echo "::warning::Push to $branch rejected (attempt $attempt); refetching and recomputing the bump."
+            git fetch -q origin "refs/heads/$branch"
+            git checkout -q --detach FETCH_HEAD
+            if [ "$EVENT" = 'pull_request' ]; then
+              git fetch -q origin "+refs/heads/$PR_BASE:refs/remotes/origin/$PR_BASE"
+            fi
+          done
+
+          echo "::error::Could not push a version bump to $branch after 3 attempts."
+          exit 1
