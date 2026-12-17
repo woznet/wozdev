@@ -18,9 +18,9 @@ Decide the size before writing anything, from the first row that fits. A form th
 | The request… | Size | The answer is |
 |---|---|---|
 | pastes code and asks to revise, adapt, change, or fix it | **Same as the paste** | The pasted code with the requested change made, in the same form and close to the same length: a snippet comes back as a snippet (no `param`, `[CmdletBinding()]`, help, or file added), a function as a function, a script as a script. Logic the user did not ask for stays out; other problems you notice get one line each under the code. |
-| asks for a command, one-liner, or snippet; asks "how do I…" or "what's the cmdlet for…"; or names no script, function, or file | **Snippet** | One fenced `powershell` code block of plain top-level statements, usually 1-10 lines, written in the house style, followed by one or two sentences on what it does or what to change. Values the user would edit (paths, names, thresholds) are literals or a variable set on the first line. Nothing is written to disk. |
-| asks for a script or function with no size word, or says basic, simple, small, or quick | **Basic** | The quick template (`references/function-template-quick.ps1`), shaped to the task: `[CmdletBinding()]` (with `SupportsShouldProcess` if it changes or deletes anything), typed `param`, a `.SYNOPSIS` line, `try/catch` around the call that can fail, and no `begin`/`process`/`end`. Validated with the checker. |
 | says full, complete, production, robust, or hardened; or asks for a module, an exported/reusable tool, or pipeline input | **Full** | The full template (`references/function-template-full.ps1`) and the whole Write New Code workflow: complete help, `ShouldProcess`, `[OutputType()]`, pipeline blocks as needed. Validated with the checker. |
+| asks for a script or function with no size word, or says basic, simple, small, or quick | **Basic** | The quick template (`references/function-template-quick.ps1`), shaped to the task: `[CmdletBinding()]` (with `SupportsShouldProcess` if it changes or deletes anything), typed `param`, a `.SYNOPSIS` line, `try/catch` around the call that can fail, and no `begin`/`process`/`end`. Validated with the checker. |
+| anything else: a command, one-liner, or snippet; "how do I…" or "what's the cmdlet for…" | **Snippet** | One fenced `powershell` code block of plain top-level statements, usually 1-10 lines, written in the house style, followed by one or two sentences on what it does or what to change. Values the user would edit (paths, names, thresholds) are literals or a variable set on the first line. Nothing is written to disk. |
 
 ## Choosing a Template
 
@@ -57,7 +57,11 @@ A standalone `.ps1` script follows the same rules at file level: help block, `[C
 
 ## Workflow: Write New Code
 
-For a **snippet**, including a revised snippet, write the code block in the house style, add the sentences the size table calls for, and send it: that is the whole answer. The steps below are for **basic** and **full** answers, and for revising a pasted function or script.
+For a **snippet**, including a revised snippet, write the code block in the house style, add the sentences the size table calls for, and send it: that is the whole answer.
+
+To **revise a pasted function or script**, edit it in place: keep its name, parameters, structure, and help as they are, change only the lines the request needs, and run the checker. Fix findings in the lines you changed; list the rest in one line each under the code.
+
+The steps below are for new **basic** and **full** answers.
 
 1. **Choose the scaffold:** full → `references/function-template-full.ps1`; basic → `references/function-template-quick.ps1`.
 2. Rename to an approved Verb-Noun (`Get-Verb`); type-constrain and validate every parameter.
