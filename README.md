@@ -43,6 +43,10 @@ Then install the main plugins you want, at user scope:
 
 Running `/plugin` with no arguments also lists the marketplace's plugins so you can pick from them. Toolset plugins are best turned on per project instead; see [Toolsets](#toolsets).
 
+### VS Code with GitHub Copilot
+
+The `wozdev` plugin also works with GitHub Copilot in VS Code, from this same marketplace; see [its README](plugins/wozdev/README.md#vs-code-with-github-copilot). `home-assistant-skills` loads there too. `deep-wiki` is not tested there, and the language toolsets are for Claude Code only: in VS Code, use the matching language extension instead.
+
 ## Toolsets
 
 Turn toolsets on per project, so a project gets only the ones it uses. Each method writes the project's `.claude/settings.json`; commit it, and anyone who clones the project is offered the same plugins.
@@ -104,7 +108,7 @@ plugins/
 ├── typescript-toolset/           # .claude-plugin/plugin.json, .lsp.json, hooks/
 ├── python-toolset/               # .claude-plugin/plugin.json, .lsp.json, hooks/
 └── yaml-toolset/                 # .claude-plugin/plugin.json, .lsp.json, hooks/
-.github/                          # Version-bump, sort, and description-length checks (CI, pre-commit hook)
+.github/                          # Version-bump, sort, description-length, and skill-portability checks (CI, pre-commit hook)
 ```
 
 `home-assistant-skills` has no folder here: its marketplace entry points at the upstream GitHub repository, pinned to a commit `sha` (CI rejects unpinned external plugins). To pick up upstream changes, move the `sha` to a newer commit.
@@ -115,7 +119,7 @@ To add a plugin, create `plugins/<name>/` with its own `.claude-plugin/plugin.js
 
 Issues and pull requests are welcome.
 
-Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. The hook also keeps `plugins[]` in `.claude-plugin/marketplace.json` sorted by name (it sorts and re-stages the file; needs `jq`), and CI fails on an unsorted marketplace. To sort it by hand, run `.github/scripts/sort-marketplace.sh`. The hook and CI also reject any plugin description longer than 500 characters, in `marketplace.json` or a `plugin.json`, because Claude warns on sync about longer ones; check by hand with `.github/scripts/check-description-length.sh`. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
+Any change under a plugin's `skills/`, `agents/`, `commands/`, or `hooks/` folder must raise `version` in that plugin's `.claude-plugin/plugin.json`. A CI check enforces this on pull requests and pushes to `main`. For the same check before each commit, run `git config core.hooksPath .github/hooks` once after cloning. The hook also keeps `plugins[]` in `.claude-plugin/marketplace.json` sorted by name (it sorts and re-stages the file; needs `jq`), and CI fails on an unsorted marketplace. To sort it by hand, run `.github/scripts/sort-marketplace.sh`. The hook and CI also reject any plugin description longer than 500 characters, in `marketplace.json` or a `plugin.json`, because Claude warns on sync about longer ones; check by hand with `.github/scripts/check-description-length.sh`. They also reject a `wozdev` skill that would not load in VS Code: a `name` that differs from its folder, a description over 1024 characters, or a `${CLAUDE_...}` variable in `SKILL.md` (use `<skill-dir>`); check by hand with `.github/scripts/check-skill-portability.sh`. In an emergency, `git commit --no-verify` bypasses the hook, but CI still checks.
 
 ## License
 

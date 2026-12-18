@@ -13,6 +13,8 @@ name: validate-plugins
 # 4. Skill eval files (evals/*.json) have the fields scripts/skill-eval reads,
 #    and no change edits a skill's evals together with its SKILL.md or
 #    references/, so a skill can never pass by weakening its own evals.
+# 5. The wozdev skills stay loadable by GitHub Copilot in VS Code, which
+#    limits names and descriptions and does not expand ${CLAUDE_...}.
 #
 # Pinned to a claude-plugins-community commit (it has no releases); bump the
 # SHA to pick up newer checks.
@@ -49,6 +51,10 @@ jobs:
       - name: Check plugin description length (max 500 characters)
         if: ${{ !cancelled() }}
         run: bash .github/scripts/check-description-length.sh
+
+      - name: Check that wozdev skills load in VS Code
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/check-skill-portability.sh
 
       - name: Check skill evals (schema, and evals changed apart from skill text)
         if: ${{ !cancelled() }}

@@ -1,6 +1,6 @@
 # WozDev
 
-Woz's AI development toolkit for Claude Code: skills, and in time agents and hooks, that make Claude write and check work to a consistent house style.
+Woz's AI development toolkit for Claude Code and GitHub Copilot in VS Code: skills, and in time agents and hooks, that make the agent write and check work to a consistent house style.
 
 ## What It Does
 
@@ -18,7 +18,7 @@ Each skill loads automatically when Claude works on the kind of file or task it 
 | `write-build-doc` | Turning rough notes, requirements, or implementation options into a build doc for a coding agent; writes `docs/woz-docs/spec-dev/<slug>/BUILD.md` | `rumdl check --no-cache` (via `writing-markdown`) |
 | `write-spec` | Turning rough notes or a feature or skill idea into a PRD and technical spec, asking only blocking questions; writes `docs/woz-docs/spec-dev/<slug>/PRD.md` and `SPEC.md` | `rumdl check --no-cache` (via `writing-markdown`) |
 | `autoresearch` | Optimizing, tuning, or hill-climbing code against a measurable metric in an autonomous loop; works on an `autoresearch/<slug>-<date>` branch and keeps state in `docs/woz-docs/autoresearch/<slug>/` | `scripts/Invoke-Experiment.ps1` or `scripts/invoke-experiment.sh` (repeated runs with a timeout; median, spread, and pass/fail as JSON) |
-| `toolset` | Enabling or disabling the Home Assistant, TypeScript, Python, or YAML toolset for a project (`/wozdev:toolset python yaml`); writes the project's `.claude/settings.json` and installs missing language servers | `scripts/Enable-ClaudeToolset.ps1` reports each toolset's plugins and language-server status |
+| `toolset` (Claude Code only) | Enabling or disabling the Home Assistant, TypeScript, Python, or YAML toolset for a project (`/wozdev:toolset python yaml`); writes the project's `.claude/settings.json` and installs missing language servers | `scripts/Enable-ClaudeToolset.ps1` reports each toolset's plugins and language-server status |
 
 Inside Claude Code the skills are namespaced as `wozdev:writing-markdown`, `wozdev:writing-powershell`, `wozdev:writing-shell`, `wozdev:optimize-prompt`, `wozdev:orchestrate-subagents`, `wozdev:write-build-doc`, `wozdev:write-spec`, `wozdev:autoresearch`, and `wozdev:toolset`.
 
@@ -37,6 +37,26 @@ To try the plugin without installing it, clone the repository and point Claude C
 git clone https://github.com/woznet/wozdev.git
 claude --plugin-dir wozdev/plugins/wozdev
 ```
+
+### VS Code with GitHub Copilot
+
+VS Code reads this plugin's Claude format directly, so there is no separate version to install. Plugin support there is still changing; see [Agent plugins in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-plugins) for the current steps.
+
+1. Make sure `chat.plugins.enabled` is on, and add the marketplace to your user `settings.json`:
+
+   ```json
+   {
+     "chat.plugins.enabled": true,
+     "chat.plugins.marketplaces": ["woznet/wozdev"]
+   }
+   ```
+
+2. Install `wozdev` from the agent plugins list in the Extensions view (search for `@agentPlugins`).
+3. In chat, ask for the work as usual, or type `/` and pick a skill.
+
+Every skill works there except `toolset`, which manages Claude Code plugins and stops when another agent runs it. Use the Python, TypeScript, or YAML extension for VS Code instead. To update, run **Chat: Update Plugins** from the Command Palette.
+
+The Claude Code extension for VS Code uses Claude Code's own plugins, so follow the Claude Code steps above for it.
 
 ## Prerequisites
 
