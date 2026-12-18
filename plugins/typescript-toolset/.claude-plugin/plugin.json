@@ -1,6 +1,6 @@
 {
   "name": "typescript-toolset",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "TypeScript and JavaScript language server: the one built into TypeScript 7 (tsc --lsp --stdio), for diagnostics and code intelligence",
   "author": {
     "name": "Woz",

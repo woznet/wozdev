@@ -1,6 +1,6 @@
 {
   "name": "python-toolset",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Python language server (Pyright) for type checking and code intelligence",
   "author": {
     "name": "Woz",
