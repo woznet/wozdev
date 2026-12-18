@@ -31,7 +31,9 @@ read_file() {
   fi
 }
 
-# Print one frontmatter value from SKILL.md text on stdin, without its quotes.
+# Print one frontmatter value from SKILL.md text on stdin, decoded: quotes
+# removed and escapes resolved, so its length is the one an agent sees. JSON
+# strings cover the double-quoted YAML escapes in use; fails on any other.
 field() {
   awk -v key="$1:" '
     { sub(/\r$/, "") }
@@ -39,14 +41,12 @@ field() {
     fences == 1 && index($0, key) == 1 {
       value = substr($0, length(key) + 1)
       gsub(/^[ \t]+|[ \t]+$/, "", value)
-      quote = substr(value, 1, 1)
-      if (quote == "\047" || quote == "\"") {
-        value = substr(value, 2, length(value) - 2)
-        if (quote == "\047") gsub(/\047\047/, "\047", value)
-      }
       print value
       exit
-    }'
+    }' | jq -Rr '
+    if startswith("\"") then fromjson
+    elif startswith("\u0027") then .[1:-1] | gsub("\u0027\u0027"; "\u0027")
+    else . end'
 }
 
 status=0
@@ -65,8 +65,10 @@ fi
 for skill in $skills; do
   content=$(read_file "$skill")
   folder=$(basename "$(dirname "$skill")")
-  name=$(field name <<<"$content")
-  description=$(field description <<<"$content")
+  if ! name=$(field name <<<"$content") || ! description=$(field description <<<"$content"); then
+    fail "$skill" 'name or description has quoting this check cannot read; use single quotes.'
+    continue
+  fi
 
   if [ "$name" != "$folder" ]; then
     fail "$skill" "name '$name' does not match its folder '$folder'."
