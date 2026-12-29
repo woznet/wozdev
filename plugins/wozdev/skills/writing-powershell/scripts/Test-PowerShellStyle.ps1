@@ -28,7 +28,8 @@
     as RuleName AnalyzerError (exit 1 with -EnableExit), never as clean.
 
     Emits one object per finding. With -EnableExit it prints a table instead and
-    exits 1 when anything is found, so it can gate a build or an agent's "done" step.
+    exits 1 when anything is found or a path cannot be resolved, so it can gate a
+    build or an agent's "done" step.
 
     .PARAMETER Path
     One or more .ps1/.psm1/.psd1 files or directories. Directories are searched
@@ -42,7 +43,8 @@
     script.
 
     .PARAMETER EnableExit
-    Print the findings as a table and exit with code 1 when there are any (0 when
+    Print the findings as a table and exit with code 1 when there are any, or when a
+    path in -Path cannot be resolved, for example because it does not exist (0 when
     clean). Use from bash or CI: pwsh -NoProfile -File ./Test-PowerShellStyle.ps1 -Path ./src -EnableExit
 
     .PARAMETER Fix
@@ -90,6 +92,7 @@ begin {
     $Extensions = @('.ps1', '.psm1', '.psd1')
     $Files = [System.Collections.Generic.List[string]]::new()
     $Findings = [System.Collections.Generic.List[object]]::new()
+    $UnresolvedPaths = [System.Collections.Generic.List[string]]::new()
 
     # PSScriptAnalyzer runs its rules in parallel over shared CommandInfo objects, and
     # CommandInfo.Parameters is not thread-safe, so PSUseCorrectCasing intermittently throws
@@ -171,6 +174,7 @@ process {
         }
         catch {
             $PSCmdlet.WriteError($_)
+            $UnresolvedPaths.Add($Item)
             continue
         }
         if ($Resolved.PSIsContainer) {
@@ -238,9 +242,12 @@ end {
 
     # exit stops the pipeline before buffered formatting flushes, so render the
     # table to a string first or the findings never reach the console.
-    if ($Findings.Count -eq 0) {
+    if ($Findings.Count -eq 0 -and $UnresolvedPaths.Count -eq 0) {
         Write-Output ('Clean: {0} file(s), 0 findings.' -f $Files.Count)
         exit 0
+    }
+    if ($UnresolvedPaths.Count -gt 0) {
+        Write-Output ('NOT checked, path could not be resolved: {0}' -f ($UnresolvedPaths -join ', '))
     }
     $Table = $Findings | Sort-Object -Property File, Line | Format-Table -Property Severity, RuleName, File, Line, Message -AutoSize -Wrap | Out-String -Width 220
     Write-Output $Table.TrimEnd()

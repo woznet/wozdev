@@ -119,6 +119,47 @@ pwsh -NoProfile -File <skill-dir>/scripts/Install-AnalysisModule.ps1
 
 It downloads each `.nupkg` straight from `www.powershellgallery.com` and extracts it into the user module folder. That skips PowerShellGet, PSResourceGet, the NuGet provider, and the trusted-repository prompt, so it never stalls a non-interactive shell, and it is several seconds faster than `Install-PSResource`. It runs the same under Windows `powershell` 5.1, and it skips a module that is already available (Pester only from 5.0, so the in-box Pester 3.4 does not count). Add `-Force` to update to the latest version.
 
+### When the Gallery Is Blocked
+
+PSScriptAnalyzer is also published on its GitHub releases: <https://github.com/PowerShell/PSScriptAnalyzer/releases/download/1.25.0/PSScriptAnalyzer.1.25.0.nupkg>. The checker needs only this module. The link is pinned to 1.25.0; for another release, change `$Version`.
+
+```powershell
+$Version = '1.25.0'
+$Url = 'https://github.com/PowerShell/PSScriptAnalyzer/releases/download/{0}/PSScriptAnalyzer.{0}.nupkg' -f $Version
+# The first PSModulePath entry is normally the current user's module folder.
+$ModuleRoot = ($env:PSModulePath -split [System.IO.Path]::PathSeparator)[0]
+$Target = Join-Path -Path $ModuleRoot -ChildPath ('PSScriptAnalyzer/{0}' -f $Version)
+# Expand-Archive in 5.1 accepts only a .zip extension.
+$Package = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'PSScriptAnalyzer.zip'
+# Older 5.1 hosts default to TLS 1.0, which these sites refuse.
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -Uri $Url -OutFile $Package -UseBasicParsing -ErrorAction Stop
+Expand-Archive -LiteralPath $Package -DestinationPath $Target -Force -ErrorAction Stop
+Remove-Item -LiteralPath $Package
+```
+
+Pester has no module on its GitHub releases, but the Pester team also publishes it to nuget.org: <https://api.nuget.org/v3-flatcontainer/pester/6.2.0/pester.6.2.0.nupkg>. Install it only when you need to run tests. The link is pinned to 6.2.0; for another release, change `$Version` (5.9.1 stays on Pester 5).
+
+```powershell
+$Version = '6.2.0'
+$Url = 'https://api.nuget.org/v3-flatcontainer/pester/{0}/pester.{0}.nupkg' -f $Version
+$ModuleRoot = ($env:PSModulePath -split [System.IO.Path]::PathSeparator)[0]
+$Target = Join-Path -Path $ModuleRoot -ChildPath ('Pester/{0}' -f $Version)
+$Package = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'Pester.zip'
+$Staging = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('Pester-{0}' -f [guid]::NewGuid())
+# Older 5.1 hosts default to TLS 1.0, which these sites refuse.
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -Uri $Url -OutFile $Package -UseBasicParsing -ErrorAction Stop
+Expand-Archive -LiteralPath $Package -DestinationPath $Staging -ErrorAction Stop
+# The nuget.org package keeps the module in its tools folder.
+$null = New-Item -Path $Target -ItemType Directory -Force -ErrorAction Stop
+Get-ChildItem -LiteralPath (Join-Path -Path $Staging -ChildPath 'tools') -Force -ErrorAction Stop |
+    ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force -ErrorAction Stop
+    }
+Remove-Item -LiteralPath $Package, $Staging -Recurse -Force
+```
+
 Confirm the bootstrap worked by running the real thing: the bundled checker, `scripts/Test-PowerShellStyle.ps1`.
 
 ## Gotchas

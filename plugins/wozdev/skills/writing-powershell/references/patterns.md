@@ -12,6 +12,7 @@ block passes `scripts/Test-PowerShellStyle.ps1`.
 5. Credentials and secrets
 6. Microsoft Graph: paging and throttling
 7. Standalone scripts and `#Requires`
+8. Native commands
 
 ## 1. Collections
 
@@ -114,6 +115,20 @@ param(
 ```powershell
 $Target = Join-Path -Path $OutputFolder -ChildPath ('{0}.csv' -f $ReportName)
 $Report | Export-Csv -LiteralPath $Target -NoTypeInformation -Encoding utf8
+```
+
+### File encoding
+
+`-Encoding utf8` is not the same in both editions: Windows PowerShell 5.1 writes a
+BOM, PowerShell 7 does not. Excel needs the BOM to read non-ASCII CSV text correctly,
+but some JSON parsers and most Unix tools reject it or treat it as data. 5.1 has no
+`utf8NoBOM` value, so when the reader cannot take a BOM, write the file through .NET:
+
+```powershell
+# .NET resolves relative paths against the process directory, not the current location.
+$FullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+$Json = $Settings | ConvertTo-Json -Depth 5
+[System.IO.File]::WriteAllText($FullPath, $Json, [System.Text.UTF8Encoding]::new($false))
 ```
 
 ## 5. Credentials and secrets
@@ -221,3 +236,29 @@ $Users |
 - Add `#Requires -RunAsAdministrator` only when the script truly needs elevation.
 - `Set-StrictMode -Version Latest` catches typos in variable and property names;
   worth enabling in new scripts, risky to bolt onto old ones without testing.
+
+## 8. Native commands
+
+A non-zero exit from an executable does not reach `catch` by default, so check
+`$LASTEXITCODE` before running anything else. Pass arguments as an array: each element
+stays one argument, so a path with spaces needs no extra quoting. Do not name the
+array `$Args`; that is an automatic variable.
+
+Windows PowerShell 5.1 has two exceptions: it drops empty-string elements, so the next
+flag can be taken as the missing value, and it loses double quotes embedded in an
+element. Leave out an option that has no value, and escape embedded quotes as `\"`.
+
+```powershell
+$GitParams = @('clone', '--depth', '1')
+if ($Branch) {
+    $GitParams += @('--branch', $Branch)
+}
+$GitParams += @('--', $Url, $Destination)
+
+& git @GitParams
+if ($LASTEXITCODE -ne 0) {
+    throw ('git clone failed with exit code {0}' -f $LASTEXITCODE)
+}
+```
+
+Some tools use non-zero codes for success: `robocopy` fails only at 8 or above.

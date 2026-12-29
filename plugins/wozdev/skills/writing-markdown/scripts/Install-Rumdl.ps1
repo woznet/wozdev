@@ -91,8 +91,8 @@ try {
     Invoke-WebRequest -Uri $Url -OutFile $ZipPath -UseBasicParsing -ErrorAction Stop
     Invoke-WebRequest -Uri ('{0}.sha256' -f $Url) -OutFile $HashPath -UseBasicParsing -ErrorAction Stop
 
-    $ExpectedHash = ((Get-Content -Path $HashPath -Raw -ErrorAction Stop).Trim() -split '\s+')[0]
-    $ActualHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256 -ErrorAction Stop).Hash
+    $ExpectedHash = ((Get-Content -LiteralPath $HashPath -Raw -ErrorAction Stop).Trim() -split '\s+')[0]
+    $ActualHash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256 -ErrorAction Stop).Hash
     if ($ActualHash -ne $ExpectedHash) {
         throw ('SHA-256 mismatch for {0} (expected {1}, got {2})' -f $Asset, $ExpectedHash, $ActualHash)
     }
@@ -102,13 +102,13 @@ try {
             ('Install rumdl {0} to "{1}"' -f $Version, $ExePath),
             ('Install rumdl {0} to "{1}"?' -f $Version, $ExePath),
             'Install rumdl')) {
-        Expand-Archive -Path $ZipPath -DestinationPath $WorkDirectory -Force -ErrorAction Stop
+        Expand-Archive -LiteralPath $ZipPath -DestinationPath $WorkDirectory -Force -ErrorAction Stop
         $null = New-Item -Path $InstallDirectory -ItemType Directory -Force -ErrorAction Stop
-        Copy-Item -Path (Join-Path -Path $WorkDirectory -ChildPath 'rumdl.exe') -Destination $ExePath -Force -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path -Path $WorkDirectory -ChildPath 'rumdl.exe') -Destination $ExePath -Force -ErrorAction Stop
     }
 
     $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $UserPathEntries = @($UserPath -split ';' | Where-Object -FilterScript { $_ })
+    $UserPathEntries = @($UserPath -split ';' | Where-Object { $_ })
     if (-not $SkipPathUpdate -and $UserPathEntries -notcontains $InstallDirectory -and
         $PSCmdlet.ShouldProcess(
             ('Add "{0}" to the user PATH' -f $InstallDirectory),
@@ -121,7 +121,7 @@ try {
         $env:Path = '{0};{1}' -f $env:Path.TrimEnd(';'), $InstallDirectory
     }
 
-    if (Test-Path -Path $ExePath) {
+    if (Test-Path -LiteralPath $ExePath) {
         [pscustomobject]@{
             Version   = (& $ExePath --color never --version)
             Path      = $ExePath
@@ -134,5 +134,5 @@ catch {
 }
 finally {
     $ProgressPreference = $PreviousProgress
-    Remove-Item -Path $WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $WorkDirectory -Recurse -Force -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
 }

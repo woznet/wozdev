@@ -12,6 +12,7 @@ Disabled - 'PSAvoidUsingWriteHost'
         # WozDev custom rules - IncludeRules is an allow-list, so custom rules must be named here too
         'Measure-*',
         # 'PSAlignAssignmentStatement',
+        'PSAvoidAssignmentToAutomaticVariable',
         'PSAvoidDefaultValueSwitchParameter',
         # 'PSAvoidGlobalVars',
         'PSAvoidSemicolonsAsLineTerminators',
