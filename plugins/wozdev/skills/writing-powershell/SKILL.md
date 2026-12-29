@@ -102,7 +102,7 @@ pwsh -NoProfile -File <skill-dir>/scripts/Test-PowerShellStyle.ps1 -Path ./MyScr
 - Add `-Fix` to rewrite the files' layout in place first (braces, indentation, cmdlet casing) via `Invoke-Formatter`, then fix what remains by hand. It never changes logic, so it is safe to run on your own output; on a user's file, only when you were asked to change it.
 - The settings leave some house rules unchecked, so read for them yourself: `Write-Host`, empty `catch` blocks, unapproved verbs, plural nouns, missing `ShouldProcess` on state-changing functions, and spacing around operators and braces.
 
-PowerShell present but PSScriptAnalyzer or Pester missing? Run `<skill-dir>/scripts/Install-AnalysisModule.ps1` (works in `pwsh` or Windows `powershell` 5.1; no prompts, no PowerShellGet), then re-run the checker. No `pwsh` on the machine? Bootstrap it - see `references/installing-powershell.md`. Don't skip validation or hand back unvalidated code; if installation is truly impossible, say so plainly and list what you checked by hand.
+PowerShell present but PSScriptAnalyzer or Pester missing? Run `<skill-dir>/scripts/Install-AnalysisModule.ps1` (works in `pwsh` or Windows `powershell` 5.1; no prompts, no PowerShellGet), then re-run the checker. If the PowerShell Gallery is blocked, get PSScriptAnalyzer from GitHub: step 5 of `references/installing-powershell.md`. No `pwsh` on the machine? Bootstrap it - see `references/installing-powershell.md`. Don't skip validation or hand back unvalidated code; if installation is truly impossible, say so plainly and list what you checked by hand.
 
 ## References
 
