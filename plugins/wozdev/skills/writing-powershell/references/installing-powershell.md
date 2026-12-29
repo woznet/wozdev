@@ -131,6 +131,8 @@ $ModuleRoot = ($env:PSModulePath -split [System.IO.Path]::PathSeparator)[0]
 $Target = Join-Path -Path $ModuleRoot -ChildPath ('PSScriptAnalyzer/{0}' -f $Version)
 # Expand-Archive in 5.1 accepts only a .zip extension.
 $Package = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'PSScriptAnalyzer.zip'
+# Older 5.1 hosts default to TLS 1.0, which these sites refuse.
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri $Url -OutFile $Package -UseBasicParsing -ErrorAction Stop
 Expand-Archive -LiteralPath $Package -DestinationPath $Target -Force -ErrorAction Stop
 Remove-Item -LiteralPath $Package
@@ -145,11 +147,16 @@ $ModuleRoot = ($env:PSModulePath -split [System.IO.Path]::PathSeparator)[0]
 $Target = Join-Path -Path $ModuleRoot -ChildPath ('Pester/{0}' -f $Version)
 $Package = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'Pester.zip'
 $Staging = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('Pester-{0}' -f [guid]::NewGuid())
+# Older 5.1 hosts default to TLS 1.0, which these sites refuse.
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -Uri $Url -OutFile $Package -UseBasicParsing -ErrorAction Stop
 Expand-Archive -LiteralPath $Package -DestinationPath $Staging -ErrorAction Stop
 # The nuget.org package keeps the module in its tools folder.
 $null = New-Item -Path $Target -ItemType Directory -Force -ErrorAction Stop
-Copy-Item -Path (Join-Path -Path $Staging -ChildPath 'tools/*') -Destination $Target -Recurse -Force -ErrorAction Stop
+Get-ChildItem -LiteralPath (Join-Path -Path $Staging -ChildPath 'tools') -Force -ErrorAction Stop |
+    ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force -ErrorAction Stop
+    }
 Remove-Item -LiteralPath $Package, $Staging -Recurse -Force
 ```
 

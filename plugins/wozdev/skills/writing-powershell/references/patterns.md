@@ -126,7 +126,7 @@ but some JSON parsers and most Unix tools reject it or treat it as data. 5.1 has
 
 ```powershell
 # .NET resolves relative paths against the process directory, not the current location.
-$FullPath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutputPath)
+$FullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $Json = $Settings | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText($FullPath, $Json, [System.Text.UTF8Encoding]::new($false))
 ```
@@ -243,6 +243,10 @@ A non-zero exit from an executable does not reach `catch` by default, so check
 `$LASTEXITCODE` before running anything else. Pass arguments as an array: each element
 stays one argument, so a path with spaces needs no extra quoting. Do not name the
 array `$Args`; that is an automatic variable.
+
+Windows PowerShell 5.1 has two exceptions: it drops empty-string elements, so the next
+flag can be taken as the missing value, and it loses double quotes embedded in an
+element. Leave out an option that has no value, and escape embedded quotes as `\"`.
 
 ```powershell
 $GitParams = @('clone', '--depth', '1')
