@@ -51,6 +51,7 @@ A standalone `.ps1` script follows the same rules at file level: help block, `[C
 | Paths | `Join-Path`, `-LiteralPath` for user-supplied paths | string-concatenated paths, `-Path` on names with `[ ]` |
 | Streams | `Write-Verbose` / `Write-Information` / `Write-Error` / `Write-Warning` | `Write-Host`; logging via `Write-Output` |
 | Errors | `try/catch/finally` + `-ErrorAction Stop` on critical ops; `$PSCmdlet.ThrowTerminatingError($_)` to halt | `$?` checks; empty `catch` |
+| Native commands | check `$LASTEXITCODE` right after each call that must succeed; splat an argument array (`& git @GitParams`) | relying on `try/catch` or `$?` for an `.exe`; one concatenated argument string |
 | Naming | approved `Get-Verb` Verb-Noun, singular nouns, PascalCase functions, parameters, and variables, no aliases | unapproved verbs, `gci`/`%`/`?` aliases |
 | Indent | 4 spaces, no tabs, no trailing whitespace | tabs, ragged indent |
 | Parse compatibility | syntax 5.1 can parse | ternary `? :`, `&&`/`\|\|`, `??`/`??=`, `?.`/`?[]` |
@@ -111,7 +112,7 @@ Read on demand - do not load all up front.
 |------|--------------------|
 | `references/function-template-full.ps1` | Advanced-function scaffold: pipeline input, `ShouldProcess`, `begin/process/end` |
 | `references/function-template-quick.ps1` | Minimal helper scaffold: `[CmdletBinding()]` + validated `param` + `try/catch` |
-| `references/patterns.md` | Collections, output suppression, conditional splatting, paths, credentials, Microsoft Graph paging, standalone scripts and `#Requires` |
+| `references/patterns.md` | Collections, output suppression, conditional splatting, paths, file encoding, credentials, Microsoft Graph paging, standalone scripts and `#Requires`, native commands |
 | `references/style-guide.md` | Full style rules with rationale |
 | `references/examples.md` | Before/after rewrites of common AI-generated mistakes |
 | `references/testing-and-modules.md` | Pester 5+ tests (Arrange-Act-Assert), `.psd1/.psm1` layout |

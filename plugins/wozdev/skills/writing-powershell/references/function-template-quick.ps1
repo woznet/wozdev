@@ -9,7 +9,7 @@ function Get-Template {
     )
 
     try {
-        Get-ChildItem -Path $Path -ErrorAction Stop
+        Get-ChildItem -LiteralPath $Path -ErrorAction Stop
     }
     catch {
         $PSCmdlet.ThrowTerminatingError($_)
