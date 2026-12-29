@@ -93,7 +93,7 @@ Basic and full answers, and reviews, are validated before they go back. A bare `
 pwsh -NoProfile -File <skill-dir>/scripts/Test-PowerShellStyle.ps1 -Path ./MyScript.ps1 -EnableExit
 ```
 
-- `-Path` takes files or directories (recursive). Exit code 0 means clean; 1 prints a findings table.
+- `-Path` takes files or directories (recursive). Exit code 0 means clean; 1 prints a findings table, or names a path that was not found and so not checked.
 - Without `-EnableExit` it emits finding objects, handy inside a pwsh session.
 - Save the code to a file before checking; the checker reads files, not strings.
 - Custom-rule findings are named `Measure-*` (`Measure-AvoidOutNull`, `Measure-UsePascalCaseVariable`, `Measure-UnusedAssignment`, ...), and each message states the rewrite.
