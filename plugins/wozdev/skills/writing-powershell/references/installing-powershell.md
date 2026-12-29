@@ -136,7 +136,22 @@ Expand-Archive -LiteralPath $Package -DestinationPath $Target -Force -ErrorActio
 Remove-Item -LiteralPath $Package
 ```
 
-Pester is not in that package, so running tests still needs the Gallery.
+Pester has no module on its GitHub releases, but the Pester team also publishes it to nuget.org: <https://api.nuget.org/v3-flatcontainer/pester/6.2.0/pester.6.2.0.nupkg>. Install it only when you need to run tests. The link is pinned to 6.2.0; for another release, change `$Version` (5.9.1 stays on Pester 5).
+
+```powershell
+$Version = '6.2.0'
+$Url = 'https://api.nuget.org/v3-flatcontainer/pester/{0}/pester.{0}.nupkg' -f $Version
+$ModuleRoot = ($env:PSModulePath -split [System.IO.Path]::PathSeparator)[0]
+$Target = Join-Path -Path $ModuleRoot -ChildPath ('Pester/{0}' -f $Version)
+$Package = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath 'Pester.zip'
+$Staging = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('Pester-{0}' -f [guid]::NewGuid())
+Invoke-WebRequest -Uri $Url -OutFile $Package -UseBasicParsing -ErrorAction Stop
+Expand-Archive -LiteralPath $Package -DestinationPath $Staging -ErrorAction Stop
+# The nuget.org package keeps the module in its tools folder.
+$null = New-Item -Path $Target -ItemType Directory -Force -ErrorAction Stop
+Copy-Item -Path (Join-Path -Path $Staging -ChildPath 'tools/*') -Destination $Target -Recurse -Force -ErrorAction Stop
+Remove-Item -LiteralPath $Package, $Staging -Recurse -Force
+```
 
 Confirm the bootstrap worked by running the real thing: the bundled checker, `scripts/Test-PowerShellStyle.ps1`.
 
